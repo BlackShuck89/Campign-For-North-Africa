@@ -75,8 +75,26 @@ h3{margin:5px 0 10px}
 #allLines{display:inline;width:auto;margin:0}
 #previewMove{font-weight:600;min-height:24px}
 #mapPanel .scroll{max-height:60vh}
+svg[aria-hidden]{vertical-align:middle;flex-shrink:0}
+#unitKeys,#routeKeys{display:flex;gap:8px 17px;flex-wrap:wrap;font-size:13px;margin:10px 0}
+#routeKeys svg{background:#dfbc80;border-radius:3px}
+#unitKeys span,#keyMap span,.staff{display:inline-flex;align-items:center;gap:4px}
+.staff{font-size:14px;background:#efeada;border-radius:6px;padding:6px 10px;overflow-wrap:anywhere}
+.confirmed{background:#d9ecdb}
+#command{padding:14px 20px}
+#command p{margin:6px 0}
+#command button{font-size:14px}
+#command .tools{margin:5px 0}
+#ack{display:inline;width:auto}
+.track{height:5px;background:#e4e1d6;width:68px;margin:6px 0 0 auto;border-radius:4px;overflow:hidden}
+.track i{display:block;background:#357665;height:100%}
+.unit .track{margin:4px 0 8px;width:100px}
+.unit .track i{background:#aa6028}
+#ledger th{font-size:14px}
+#ledger th svg{display:block;margin:0 0 4px auto}
+#weather svg{margin-right:6px;color:#9c521e}
 </style>
-<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.5.0</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
+<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.6.0</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
 <main>
 <section id="access" hidden>
 <small>Field headquarters</small><h1>Campaign desk</h1>
@@ -92,6 +110,7 @@ h3{margin:5px 0 10px}
 <h1 id="title"></h1>
 <details id="invite"><summary>Team invitation codes</summary><p>Share each reusable code privately with its own side.</p>
 <label>Axis<input readonly id="axis"></label><label>Allies<input readonly id="allies"></label></details>
+<section id="command"></section>
 <section class="row" id="stageBar"><div><span id="stage"></span><span id="summary"></span></div><button id="review">Review stage</button></section>
 <section><div class="row"><div><small>Field conditions</small><h3 id="weather"></h3></div>
 <div id="operations" class="tools"><button class="alt" id="weatherBtn">Change weather</button><button id="combatBtn">Ground combat</button></div></div>
@@ -103,7 +122,7 @@ h3{margin:5px 0 10px}
 <p id="routeInfo"></p>
 <div class="scroll"><svg id="board" viewBox="0 0 1086 400" text-anchor="middle" aria-label="Coastal sector hex map"><g id="terrain"></g><g id="overlay"></g></svg></div>
 <div id="keyMap"></div>
-<p class="muted">10 km per step · Lowest terrain cost · White preview · Red movement · Blue supply · Purple flight</p>
+<div id="unitKeys"></div><div id="routeKeys"></div><p class="muted">10 km per step · Routes minimize terrain cost. Symbols show the selected or first unit in a stack.</p>
 <p aria-live="polite" id="previewMove"></p>
 <div class="tools"><button id="place">Place unit</button><button id="mapFlight" hidden>Plan flight</button><button id="move">Save move</button><button id="cancelMove" class="alt">Cancel move</button></div>
 <p class="muted">Saving a move replaces the planned distance. The GM applies moves at stage resolution.</p>
@@ -123,6 +142,8 @@ h3{margin:5px 0 10px}
 <div class="row"><span id="taskError" role="alert"></span><button id="apply">Apply</button></div>
 </form></dialog>
 <script type="module">
+import {icon,unitType,resources} from './symbols.mjs'
+import {duties,permitted} from './command.mjs'
 import {aircraft,missions,flight} from './air.mjs'
 import {adjacent,profile,readiness,weatherTypes,penalties} from './combat.mjs'
 import {initBoard} from './board.mjs'
@@ -155,9 +176,67 @@ const sum=(items,field,i)=>items.reduce((total,item)=>total+item[field][i],0)
 const cells=values=>values.map(v=>'<td class="'+(v<0?'short':'')+'">'+fmt(v)+'</td>').join('')
 const heads=names=>names.map(l=>'<th>'+l+'</th>').join('')
 const updateBoard=initBoard({run,api,planTask,transferTask,flightTask})
+function commandPanel(){
+  const {roster,coordinated,locked,points,invites,c,version,review}=state
+  const active=roster.filter(m=>m.side!=='GM'&&m.role!=='Observer')
+  const ready=active.filter(m=>m.ready).length
+  const me=active.find(m=>m.user===state.user)
+  const status=locked?'Orders locked':coordinated?'Collecting orders':'Open play'
+  $('command').innerHTML=`<div class="row"><h3>${icon(locked?'Lock':'Orders',23)} ${status}</h3>
+  <div class="tools">
+  ${invites?`<button id="staff" class="alt">Assign roles</button>
+  <button class="alt" id="restore">${icon('History')} Checkpoints (${points.length})</button>
+  <button class="alt" id="mode">${coordinated?'Use open play':'Require readiness'}</button>
+  ${coordinated?'<button id="lock">'+(locked?'Reopen orders':ready<active.length?'Lock early':'Lock orders')+'</button>':''}`:
+  me&&coordinated&&!locked?'<button id="ready">'+(me.ready?'Withdraw ready':'Mark ready')+'</button>':''}</div></div>
+  ${coordinated?'<p>'+ready+' of '+active.length+' ready · '+(locked?'Only stage resolution is available.':'Team edits reset that side’s readiness.')+'</p>':''}
+  <div class="tools">${roster.filter(m=>m.side!=='GM').map(m=>`<span class="staff ${m.ready?'confirmed':''}">${escapeText(m.user)} · ${m.side} · ${m.role}${coordinated&&m.role!=='Observer'?(m.ready?' '+icon('Check',15)+' Ready':' · Planning'):''}</span>`).join('')}</div>
+  ${!invites?'<p class="muted">'+duties[c.role]+'</p>':''}`
+  if($('ready'))$('ready').onclick=()=>run(()=>api('ready',{version,ready:!me.ready}))
+  if(!invites)return
+  $('staff').disabled=!!locked||roster.length<2
+  $('restore').disabled=!!locked||!points.length
+  $('mode').disabled=!!locked
+  $('mode').onclick=()=>run(()=>api('mode',{review,enabled:!coordinated}))
+  if($('lock'))$('lock').onclick=()=>{
+    const override=!locked&&ready<active.length
+    if(!override||confirm('Lock orders before everyone is ready? Players will be unable to edit until you reopen orders or advance.'))
+      run(()=>api('lock',{review,locked:!locked,override}))
+  }
+  $('staff').onclick=()=>{
+    const members=roster.filter(m=>m.side!=='GM')
+    openTask('Assign a role','<label>Player<select id="member"></select></label><label>Role<select id="role"></select></label><p id="duty"></p><p>Changing roles clears readiness.</p>','Save role',()=>api('role',{review,member:$('member').value,role:$('role').value}))
+    members.forEach(m=>$('member').add(new Option(m.side+' · '+m.user,m.user)))
+    Object.keys(duties).forEach(r=>$('role').add(new Option(r,r)))
+    $('role').onchange=()=>$('duty').textContent=duties[$('role').value]
+    $('member').onchange=()=>{
+      $('role').value=members[$('member').selectedIndex].role
+      $('role').onchange()
+    }
+    $('member').onchange()
+  }
+  $('restore').onclick=()=>{
+    openTask('Restore a checkpoint','<label>Before stage resolution<select id="point"></select></label><p>This replaces all formations, orders, weather and stage progress in this campaign. Later edits will be lost. Roles, membership and activity history remain.</p><label><input id="ack" type="checkbox" required> I understand this replaces current progress.</label>','Restore campaign',()=>api('restore',{review,point:Number($('point').value)}))
+    for(const point of points)$('point').add(new Option('Stage '+point.stage+' · '+point.weather+' · '+point.created+' UTC',point.id))
+  }
+}
+function stockBar(amount,after){
+  const remaining=amount?Math.max(0,Math.min(100,after*100/amount)):0
+  return '<div class="track" title="Projected remainder of opening stock"><i style="width:'+remaining+'%"></i></div>'
+}
+function keys(){
+  $('unitKeys').innerHTML=['People','Tanks','Trucks','Depot','Airfield'].map((name,i)=>
+    '<span>'+icon(name)+' '+['Personnel','Armor','Transport','Depot','Airfield'][i]+'</span>').join('')+
+    '<span>AX · Axis</span><span>AL · Allies</span><span>± · Both sides</span><span>Badge · Stack size</span>'
+  $('routeKeys').innerHTML=['Preview','Movement','Supply','Flight'].map((text,i)=>
+    '<span><svg width="36" height="12" aria-hidden="true"><path d="M0 6H36" stroke="'+['#fff9db','#a43213','#006377','#5c3480'][i]+'" stroke-width="4" stroke-dasharray="'+['none','8 6','3 7','9 4'][i]+'"/></svg> '+text+'</span>').join('')
+}
+keys()
 function renderDesk(){
+  commandPanel()
+  for(const button of $('operations').querySelectorAll('button'))button.disabled=!!state.locked
   updateBoard(state)
-  $('weather').textContent=conditions(state.weather)
+  $('weather').innerHTML=icon(state.weather,30)+conditions(state.weather)
   $('operations').hidden=!state.invites
   const scope=JSON.stringify([state.c.id,state.user,state.stage])
   if($('results').dataset.scope!==scope)$('results').textContent=''
@@ -169,8 +248,14 @@ function renderDesk(){
     grounded?'Sandstorm · Cancel scheduled flights':count?count+' formations need attention':'All planned costs are covered'
   $('summary').className=count||grounded?'short':''
   $('review').hidden=!state.invites
-  $('review').disabled=!state.units.length
+  $('review').disabled=!state.units.length||(state.coordinated&&!state.locked)
   $('ledger').innerHTML=(state.invites?['Axis','Allies']:[state.c.side]).map(table).join('')
+  for(const btn of $('ledger').querySelectorAll('[data-op]')){
+    const op=btn.dataset.op
+    if(op==='history')continue
+    const action=['edit','add'].includes(op)?'save':op
+    if(state.locked||(!state.invites&&!permitted(state.c.role,action)))btn.disabled=true
+  }
 }
 function table(side){
   const units=state.units.filter(u=>u.side===side)
@@ -178,8 +263,9 @@ function table(side){
   const projections=units.map(forecast)
   const rows=units.map((u,i)=>{
     const r=projections[i]
-    return `<tr><td class="unit"><strong>${escapeText(u.name)}</strong>
+    return `<tr><td class="unit"><strong>${icon(unitType(u))} ${escapeText(u.name)}</strong>
       <div class="muted">Morale ${u.morale}/100${u.fought===state.stage?' · Engaged':''}</div>
+      <div class="track" title="Morale"><i style="width:${u.morale}%"></i></div>
       <div class="tools"><button data-op="plan" data-id="${u.id}">Plan</button>
       <button class="alt" data-op="edit" data-id="${u.id}">Edit</button>
       <button class="alt" data-op="transfer" data-id="${u.id}" ${units.length<2?'disabled title="Add a second formation on this side"':''}>Send</button>
@@ -190,14 +276,15 @@ function table(side){
       <div class="muted">${arrivalText(u)}${airSummary(u)}</div>
       <span class="muted">Edited by ${escapeText(u.editor)}</span></td>
       ${u.stock.map((v,j)=>`<td>${fmt(v)}<div class="${r.after[j]<0?'short':'projection'}">${fmt(r.after[j])}</div>
+      ${j>0&&j<5?stockBar(v,r.after[j]):''}
       ${j>4?'<span class="muted">Shop '+fmt(u.workshop[j-5])+' → '+fmt(r.queued[j-5])+'</span>':''}</td>`).join('')}</tr>
       ${r.issues.length?'<tr><td colspan="8" class="short">'+r.issues.join(' · ')+'</td></tr>':''}`
   }).join('')
   return `<section data-side="${side}"><div class="row"><h2>${side} · ${units.length} formations</h2>
   <div class="tools"><button class="alt" data-op="history">Activity</button><button data-op="add">+ Add formation</button></div></div>
   <p>Team members · ${people.join(', ')||'No players yet'}</p>
-  ${units.length?`<p class="muted">Balances include flight costs before air raids. See Activity for flight results. Shop shows vehicles awaiting repair.</p>
-  <div class="scroll"><table><thead><tr><th>Formation</th>${heads(labels)}</tr></thead>
+  ${units.length?`<p class="muted">Supply bars show projected stock remaining before air raids. See Activity for flight results. Shop shows vehicles awaiting repair.</p>
+  <div class="scroll"><table><thead><tr><th>Formation</th>${heads(labels.map((l,i)=>icon(resources[i],22)+l))}</tr></thead>
   <tbody>${rows}</tbody>
   <tfoot><tr><td>On hand</td>${cells(labels.map((_,i)=>sum(units,'stock',i)))}</tr>
   <tr><td>After stage</td>${cells(labels.map((_,i)=>sum(projections,'after',i)))}</tr></tfoot></table></div>`:
@@ -397,7 +484,7 @@ $('review').onclick=()=>{
   const grounded=state.weather==='Sandstorm'&&units.some(u=>u.air?.order)
   const blocked=grounded||units.some(u=>forecast(u).issues.length)
   const banner=grounded?'<p class="short">Cancel all scheduled flights during a sandstorm.</p>':blocked?'<p class="short">Resolve the highlighted shortages or capacity issues first.</p>':
-    '<p>This updates both teams immediately. Distance and ammo orders reset. Recurring rates carry forward. This cannot be undone.</p>'
+    '<p>This updates both teams immediately. Distance and ammo orders reset. Recurring rates carry forward. The previous state will be saved as a checkpoint.</p>'
   openTask('Review stage '+stage,banner+units.map(u=>'<article><h3>'+u.side+' · '+escapeText(u.name)+'</h3>'+arrivalText(u)+report(u)+'</article>').join(''),
     blocked?null:'Apply stage '+stage+' to both teams',()=>api('advance',{review}))
 }

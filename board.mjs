@@ -1,3 +1,5 @@
+import {icon,counter} from './symbols.mjs'
+import {permitted} from './command.mjs'
 import {distance} from './air.mjs'
 import {tiles,types,land,route} from './terrain.mjs'
 import {forecast} from './logistics.mjs'
@@ -10,10 +12,9 @@ const info=r=>r.km+' km · '+r.cost+' terrain points'
 const line=(r,color,dash='')=>r?'<polyline fill="none" points="'+r.path.map(coords).join(' ')+'" stroke="'+color+'" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="'+dash+'"/>':''
 const background=tiles.map(t=>{
   const {cx,cy,type,id,label,color}=t
-  const icon={Dunes:'∿',Ridge:'▲',Oasis:'✦',Sea:'≈',Road:'═'}[type]||''
   return `<g data-hex="${id}" transform="translate(${cx} ${cy})"><title>${label} · ${type}</title>
     <path d="M0 -25.4 L22 -12.7 V12.7 L0 25.4 -22 12.7 V-12.7Z" fill="${color}" stroke="#634522" stroke-opacity=".3"/>
-    <text y="-7" font-size="10">${label}</text><text y="12" font-size="17">${icon}</text></g>`
+    <text y="-7" font-size="10">${label}</text><g color="${type==='Sea'?'#235d66':'#71471e'}">${icon(type,17,-8.5,-4)}</g></g>`
 }).join('')
 
 export function initBoard({run,api,planTask,transferTask,flightTask}){
@@ -21,7 +22,7 @@ export function initBoard({run,api,planTask,transferTask,flightTask}){
   const choose=$('whichUnit'),source=$('source'),board=$('board')
   const lookup=id=>state.units.find(u=>u.id===id)
   $('keyMap').innerHTML=Object.entries(types).map(([name,[color,cost]])=>
-    '<span><i style="background:'+color+'"></i>'+name+' '+(cost||'×')+'</span>').join('')
+    '<span>'+icon(name,17)+'<i style="background:'+color+'"></i>'+name+' '+(cost||'×')+'</span>').join('')
   function render(){
     const u=lookup(selected)
     const here=u?.position,placed=land(here)
@@ -50,8 +51,7 @@ export function initBoard({run,api,planTask,transferTask,flightTask}){
     for(const [id,stack] of groups){
       const active=here===id
       const v=active?u:stack[0]
-      const label=(stack.some(x=>x.air)?'✈':'')+(v.side==='Allies'?'AL':'AX')+(stack.length>1?' +'+(stack.length-1):'')
-      overlay+='<g transform="translate('+coords(id)+')"><rect x="-20" y="-10" width="40" height="22" rx="3" stroke="'+(active?'#fff':'#352b20')+'" stroke-width="'+(active?3:1)+'" fill="'+(v.side==='Allies'?'#164f68':'#7d3524')+'"/><text y="5" fill="white" font-size="11" font-weight="bold">'+label+'</text></g>'
+      overlay+=counter(v,stack,active,coords(id))
     }
     if(chosen)overlay+='<circle cx="'+tiles[target].cx+'" cy="'+tiles[target].cy+'" r="20" fill="none" stroke="#1e352c" stroke-width="3"/>'
     $('overlay').innerHTML=overlay
@@ -79,6 +79,11 @@ export function initBoard({run,api,planTask,transferTask,flightTask}){
       if(result.issues.length)note+=' · '+result.issues.join(', ')
     }
     $('previewMove').textContent=note
+    for(const [id,action] of Object.entries({source:'supply',rates:'plan',sendFrom:'transfer',move:'move',cancelMove:'move',place:'place',mapFlight:'sortie'})){
+      const el=$(id)
+      if(id==='mapFlight'||id==='cancelMove')el.disabled=false
+      if(state.locked||(!state.invites&&!permitted(state.c.role,action)))el.disabled=true
+    }
   }
   function select(id){
     selected=id

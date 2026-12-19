@@ -1,5 +1,5 @@
 import {ledger} from './ledger.mjs'
-const mapFiles=new Map(['/air.mjs','/combat.mjs','/terrain.mjs','/board.mjs'].map(path=>[path,readFileSync(new URL('.'+path,import.meta.url))]))
+const mapFiles=new Map(['/command.mjs','/symbols.mjs','/air.mjs','/combat.mjs','/terrain.mjs','/board.mjs'].map(path=>[path,readFileSync(new URL('.'+path,import.meta.url))]))
 const engine=readFileSync(new URL('./logistics.mjs',import.meta.url))
 import {openTunnel} from './online.mjs'
 import {createServer} from 'node:http'
@@ -71,7 +71,7 @@ async function handle(p,req,res){
     db.exec('BEGIN')
     try{
       const cid=sql('INSERT INTO campaigns(name,axis,allies) VALUES(?,?,?)').run(label(p.name),token(),token()).lastInsertRowid
-      sql("INSERT INTO members VALUES(?,?,'GM')").run(cid,user)
+      sql("INSERT INTO members(cid,user,side) VALUES(?,?,'GM')").run(cid,user)
       db.exec('COMMIT')
       return {user,cid}
     }catch(e){db.exec('ROLLBACK');throw e}
@@ -80,18 +80,16 @@ async function handle(p,req,res){
     const code=label(p.code)
     const c=sql('SELECT * FROM campaigns WHERE axis=? OR allies=?').get(code,code)
     check(c,'Unknown invitation')
-    check(sql('INSERT OR IGNORE INTO members VALUES(?,?,?)').run(c.id,user,c.axis===code?'Axis':'Allies').changes,'Already a member')
+    check(!c.locked,'Join after the GM reopens orders')
+    check(sql('INSERT OR IGNORE INTO members(cid,user,side) VALUES(?,?,?)').run(c.id,user,c.axis===code?'Axis':'Allies').changes,'Already a member')
     return {user,cid:c.id}
   }
-  const campaigns=sql('SELECT id,name,side FROM campaigns JOIN members ON id=cid WHERE user=? ORDER BY id DESC').all(user)
+  const campaigns=sql('SELECT id,name,side,role FROM campaigns JOIN members ON id=cid WHERE user=? ORDER BY id DESC').all(user)
   const c=campaigns.find(x=>x.id===p.cid)
   if(p.action==='state'){
     if(!c)return {user,campaigns}
-    const filter=" WHERE cid=? AND (side=? OR ?='GM')"
-    const args=[c.id,c.side,c.side]
-    const roster=sql('SELECT user,side FROM members'+filter).all(...args)
     const invites=c.side==='GM'?sql('SELECT axis,allies FROM campaigns WHERE id=?').get(c.id):null
-    return {user,campaigns,c,roster,invites,...inventory.read(c)}
+    return {user,campaigns,c,invites,...inventory.read(c)}
   }
   check(c,'Access denied')
   if(p.action==='history')return {user,events:inventory.history(c,p.side,p.before??Number.MAX_SAFE_INTEGER)}

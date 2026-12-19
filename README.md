@@ -1,6 +1,25 @@
-# North Africa • Campaign Desk 0.5.0
+# North Africa • Campaign Desk 0.6.0
 
 Self-hosted multiplayer campaign assistant with shared inventories, per-formation logistics plans and GM stage review. Enter your own formations, orders and rates. This release uses configurable calculations. It includes no published game data, maps or official game tables.
+
+## Version 0.6 · Command and recovery
+
+Stop the old host, back up campaign.sqlite, then copy it beside start.mjs in the new folder. Existing campaigns open in **Open play**. New and existing players default to Commander. All changes are saved on the host, so teammates can plan at different times while the server is running.
+
+### Reading the board
+
+The map and ledger share icons. The symbol follows inventory, with an airfield taking priority, then tanks, personnel, trucks and finally a depot for a formation without any of those. AX and AL identify the two sides. A numbered badge shows the stack size. A mixed stack shows ± to the GM. The highlighted counter represents the selected formation. The map legend shows the line patterns for supply, movement, flights and previews. Green bars show the fraction of each supply remaining after planned use. Exact balances and shortages remain visible. The amber morale bar uses a 0–100 scale.
+
+### Team workflow
+
+1. The GM can use **Assign roles** after players join. A Commander can edit inventories and issue all team orders. Ground handles placement and movement, Logistics handles supply plans, transfers and links, and Air handles flight orders. Observers can view their own side and have no vote. GM operations stay exclusive to the host campaign creator.
+2. Choose **Require readiness** to use coordinated orders. Active players select **Mark ready** after reviewing their side. They can withdraw before lock. Successful edits reset the affected team's votes. Combat, weather and role changes clear both sides. Opponents cannot see each other's roster or votes.
+3. The GM chooses **Lock orders** when ready, or **Lock early** with explicit confirmation if someone is unavailable. Locking freezes campaign changes and joining. Use **Reopen orders** to make corrections. Existing votes stay in place until withdrawn or reset by an edit.
+4. **Review stage** and apply it. A successful advance reopens planning and clears votes. In Open play the GM can advance directly. Inventory and weather checks apply in both modes.
+
+### Recovery
+
+The last five successful stage advances each keep a checkpoint immediately before resolution. The GM can reopen orders, select **Checkpoints**, choose a stage and confirm replacement. Restoring replaces the campaign's formations, aircraft, supply plans, orders, weather and stage, including units created or deleted since then. It clears votes and invalidates old formation edits. Membership, role assignments, mode, checkpoint list and historical activity remain. Already resolved immediate combat is part of the checkpoint. Checkpoints share the same SQLite file, so continue keeping separate backups for disk failure or file loss.
 
 ## Version 0.5 · Air operations
 
@@ -108,7 +127,7 @@ From a terminal in this folder run `node server.mjs` or `node server.mjs --lan`.
 
 ## Access and storage
 
-- GM sees both sides and can delete formations. Players can view and edit all formations on their own side. Each account can have one side per campaign.
+- GM sees both sides and can delete formations. Players can see their side and issue orders according to role. Each account can have one side per campaign.
 - Accounts and campaigns persist in campaign.sqlite beside start.mjs by default. Stop with Ctrl+C before copying that file for backup. Restore by putting it beside start.mjs by default with the server stopped. Keep backups private and preserve the database when upgrading.
 - Sessions expire after 24 hours or on server restart. No password recovery, invitation rotation or player removal yet.
 - Local/LAN modes are for trusted networks only. LAN mode listens on all IPv4 interfaces. HTTP is unencrypted, registration is open and codes are reusable. Use unique passwords. Do not forward the port to the internet.

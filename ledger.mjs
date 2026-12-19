@@ -1,3 +1,4 @@
+import {roles,permitted} from './command.mjs'
 import {flight,resolveAir} from './air.mjs'
 import {weatherTypes,adjacent,readiness,battle} from './combat.mjs'
 import {land,route,tiles} from './terrain.mjs'
@@ -22,6 +23,10 @@ export function ledger(db){
   transaction(()=>{
     // Additive migration of existing v0.1 saves. No rows are rewritten.
     for(const [table,key,type] of [
+      ['members','role',"TEXT NOT NULL DEFAULT 'Commander'"],
+      ['members','ready','INTEGER NOT NULL DEFAULT 0'],
+      ['campaigns','coordinated','INTEGER NOT NULL DEFAULT 0'],
+      ['campaigns','locked','INTEGER NOT NULL DEFAULT 0'],
       ['units','air','TEXT'],
       ['units','morale','INTEGER NOT NULL DEFAULT 75'],
       ['units','fought','INTEGER NOT NULL DEFAULT 0'],
@@ -38,6 +43,9 @@ export function ledger(db){
         db.exec('ALTER TABLE '+table+' ADD COLUMN '+key+' '+type)
     }
     db.exec(`
+      CREATE TABLE IF NOT EXISTS checkpoints(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,cid INTEGER,stage INTEGER,weather TEXT,units TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP
+      );
       CREATE TABLE IF NOT EXISTS events(
         id INTEGER PRIMARY KEY, cid INTEGER, side TEXT, stage INTEGER, actor TEXT,
         kind TEXT, detail TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP
@@ -53,8 +61,13 @@ export function ledger(db){
     const {stage,weather}=sql('SELECT stage,weather FROM campaigns WHERE id=?').get(c.id)
     const units=sql("SELECT * FROM units WHERE cid=? AND (side=? OR ?='GM') ORDER BY name,id")
       .all(c.id,c.side,c.side).map(unpack)
-    const review=c.side==='GM'?createHash('sha256').update(JSON.stringify([c.id,stage,weather,units])).digest('hex'):null
-    return {stage,weather,units,review}
+    const {coordinated,locked}=sql('SELECT coordinated,locked FROM campaigns WHERE id=?').get(c.id)
+    const roster=sql("SELECT user,side,role,ready FROM members WHERE cid=? AND (side=? OR ?='GM') ORDER BY user").all(c.id,c.side,c.side)
+    const points=c.side==='GM'?sql('SELECT id,stage,weather,created FROM checkpoints WHERE cid=? ORDER BY id DESC').all(c.id):[]
+    const hash=data=>createHash('sha256').update(JSON.stringify(data)).digest('hex')
+    const version=hash([c.id,stage,weather,units,coordinated,locked,roster.map(m=>[m.user,m.role])])
+    const review=c.side==='GM'?hash([version,roster,points]):null
+    return {stage,weather,units,review,version,roster,coordinated,locked,points}
   }
   function history(c,side,before){
     check(sides.includes(side)&&(side===c.side||c.side==='GM'),'Access denied')
@@ -79,6 +92,61 @@ export function ledger(db){
       function update(u){
         sql('UPDATE units SET air=?,morale=?,fought=?,arrival=?,position=?,destination=?,source=?,name=?,stock=?,plan=?,workshop=?,editor=?,revision=revision+1 WHERE id=? AND cid=? AND side=?')
           .run(JSON.stringify(u.air),u.morale,u.fought,JSON.stringify(u.arrival),u.position,u.destination,u.source,u.name,JSON.stringify(u.stock),JSON.stringify(u.plan),JSON.stringify(u.workshop),user,u.id,c.id,u.side)
+      }
+      if(action==='ready'){
+        check(c.side!=='GM'&&c.role!=='Observer','Only active players can submit orders')
+        const view=read(c)
+        check(view.coordinated&&!view.locked,'Orders are not open')
+        check(p.version===view.version&&typeof p.ready==='boolean','Orders changed. Refresh and review first.')
+        sql('UPDATE members SET ready=? WHERE cid=? AND user=?').run(+p.ready,c.id,user)
+        return
+      }
+      if(['mode','role','lock','restore'].includes(action)){
+        check(c.side==='GM','GM only')
+        const view=read(c)
+        check(p.review===view.review,'Campaign changed. Refresh and review again.')
+        if(action==='lock'){
+          check(view.coordinated&&typeof p.locked==='boolean','Enable coordinated orders first')
+          check(!p.locked||view.roster.every(m=>m.side==='GM'||m.role==='Observer'||m.ready)||p.override===true,'Waiting for players')
+          sql('UPDATE campaigns SET locked=? WHERE id=?').run(+p.locked,c.id)
+          for(const team of sides)log(team,'orders',{name:'Command',note:p.locked?(p.override?'GM locked early':'Orders locked'):'Orders reopened'})
+          return
+        }
+        check(!view.locked,'Reopen orders first')
+        if(action==='mode'){
+          check(typeof p.enabled==='boolean','Choose an order mode')
+          sql('UPDATE campaigns SET coordinated=? WHERE id=?').run(+p.enabled,c.id)
+        }else if(action==='role'){
+          check(Object.hasOwn(roles,p.role),'Invalid role')
+          check(sql("UPDATE members SET role=? WHERE cid=? AND user=? AND side!='GM'").run(p.role,c.id,p.member).changes,'Unknown player')
+        }else{
+          const point=sql('SELECT * FROM checkpoints WHERE cid=? AND id=?').get(c.id,p.point)
+          check(point,'Checkpoint unavailable')
+          const rows=JSON.parse(point.units)
+          sql('DELETE FROM units WHERE cid=?').run(c.id)
+          for(const row of rows){
+            row.revision=randomInt(1,2**46)
+            const names=Object.keys(row)
+            sql('INSERT INTO units('+names.join(',')+') VALUES('+names.map(()=>'?').join(',')+')').run(...Object.values(row))
+          }
+          sql('UPDATE campaigns SET stage=?,weather=? WHERE id=?').run(point.stage,point.weather,c.id)
+          for(const team of sides)log(team,'restore',{name:'Checkpoint',note:'Restored opening of stage '+point.stage+' resolution'})
+        }
+        sql('UPDATE members SET ready=0 WHERE cid=?').run(c.id)
+        return
+      }
+      const policy=sql('SELECT coordinated,locked FROM campaigns WHERE id=?').get(c.id)
+      if(action!=='advance'){
+        check(!policy.locked,'Orders locked. The GM must reopen them.')
+        if(c.side!=='GM'&&roles.Commander.includes(action))check(permitted(c.role,action),'Role does not allow this order')
+        // Failed writes roll back these resets in the same transaction.
+        if(policy.coordinated){
+          if(['combat','weather'].includes(action))sql('UPDATE members SET ready=0 WHERE cid=?').run(c.id)
+          else{
+            const affected=action==='reinforce'?sql('SELECT side FROM units WHERE cid=? AND id=?').get(c.id,p.id)?.side:side
+            sql('UPDATE members SET ready=0 WHERE cid=? AND side=?').run(c.id,affected??'')
+          }
+        }
       }
       if(['weather','combat','reinforce'].includes(action)){
         check(c.side==='GM','GM only')
@@ -127,6 +195,11 @@ export function ledger(db){
         check(current.units.length,'Add at least one formation')
         check(p.review===current.review,'Stage or inventory changed. Reopen the review.')
         check(weather!=='Sandstorm'||!current.units.some(u=>u.air?.order),'Cancel flights before advancing in a sandstorm')
+        check(!policy.coordinated||policy.locked,'Lock orders before advancing')
+        const snapshot=sql('SELECT * FROM units WHERE cid=?').all(c.id)
+        sql('INSERT INTO checkpoints(cid,stage,weather,units) VALUES(?,?,?,?)').run(c.id,stage,weather,JSON.stringify(snapshot))
+        sql('DELETE FROM checkpoints WHERE cid=? AND id NOT IN (SELECT id FROM checkpoints WHERE cid=? ORDER BY id DESC LIMIT 5)').run(c.id,c.id)
+        sql('UPDATE members SET ready=0 WHERE cid=?').run(c.id)
         const airResults=resolveAir(current.units,weather)
         for(const u of current.units){
           const {air,damage,notes}=airResults.get(u.id)
@@ -142,7 +215,7 @@ export function ledger(db){
           update({...u,air,morale,arrival:due?null:u.arrival,position:u.destination??u.position,destination:null,stock,workshop:result.queued,plan:{...u.plan,km:0,ammo:0}})
         }
         const nextWeather=weatherTypes[[0,0,0,1,1,2][randomInt(6)]]
-        sql('UPDATE campaigns SET stage=stage+1,weather=? WHERE id=?').run(nextWeather,c.id)
+        sql('UPDATE campaigns SET locked=0,stage=stage+1,weather=? WHERE id=?').run(nextWeather,c.id)
         return
       }
       check(sides.includes(side)&&(side===c.side||c.side==='GM'),'Access denied')
