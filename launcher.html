@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Campaign Desk · Host</title>
+<style>
+*{box-sizing:border-box}body{background:#f4f0e5;color:#193932;font:16px/1.5 system-ui;margin:0}
+main{max-width:750px;margin:6vh auto;padding:16px}
+header{background:#183d36;color:#fffcf4;padding:25px;border-radius:14px 14px 0 0;border-bottom:4px solid #c18145}
+small{font:600 13px monospace;letter-spacing:1px}h1{font:36px Georgia;margin:8px 0}
+section{background:#fffdf8;padding:24px;margin-bottom:16px;border-radius:0 0 14px 14px}
+button,select,input{font:inherit;padding:11px;border:1px solid #aab9ad;border-radius:7px;background:white;color:inherit}
+input:not([type=checkbox]),select{width:100%;display:block;margin:4px 0 12px}
+button{cursor:pointer;font-weight:600;background:#e3ebdf;border:none;padding:11px 18px}button:disabled{opacity:.45}
+#start{background:#215c4f;color:white}#stop{background:#933d21;color:white}
+fieldset{padding:0;margin:0;border:0}p{overflow-wrap:anywhere}a{color:#18594e}#error{color:#902e17}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+#status{color:#ffe0a9}#access{border-top:1px solid #ddd;margin-top:18px;padding-top:16px}
+#hint,footer{font-size:14px}footer{padding:0 10px}label{font-weight:500}
+</style>
+<main><header><div class="row"><small id="version">CAMPAIGN DESK</small><strong id="status">Connecting</strong></div>
+<h1>Host a campaign</h1>Keep this control panel private. Share only the player link.</header>
+<section><fieldset id="options" disabled>
+<label>Hosting mode<select id="mode"><option value="local">Local · This computer</option><option value="lan">LAN · Trusted network</option><option value="online">Online · Temporary tunnel</option><option value="dedicated">Dedicated · Permanent HTTPS address</option></select></label>
+<p id="hint"></p>
+<label id="domainBox" hidden>Public hostname<input id="domain" placeholder="desk.example.org"></label>
+<label>Server port<input id="port" type="number" min="1024" max="65535"></label>
+<label><input type="checkbox" id="auto"> Check GitHub for updates when the launcher opens</label>
+</fieldset>
+<p id="error" role="alert"></p>
+<div class="row"><button id="save">Save settings</button><button id="start">Start server</button><button id="stop" hidden>Stop server</button></div>
+<div id="access" hidden><label id="linkLabel">Campaign link</label><input id="url" readonly aria-labelledby="linkLabel">
+<div class="row"><a target="_blank" rel="noreferrer" id="open">Open campaign desk ↗</a><button id="copy">Copy link</button></div><p id="addresses"></p></div>
+</section>
+<footer class="row"><span id="update"></span><button id="check">Check for updates</button><a href="https://github.com/BlackShuck89/Campign-For-North-Africa/actions/workflows/platforms.yml" target="_blank" rel="noreferrer">Downloads ↗</a></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+const token=location.hash.slice(1)
+let init=false,busy=false,bundled=false
+function hint(){
+  const mode=$('mode').value
+  $('domainBox').hidden=mode!=='dedicated'
+  $('hint').textContent={
+    local:'Only this computer can connect. No network setup required.',
+    lan:'Use a trusted network. LAN traffic is unencrypted. Share a listed LAN address with players.',
+    online:(bundled?'Tunnel helper included. ':'Requires cloudflared on PATH. ')+'Cloudflare provides a new address for each session.',
+    dedicated:'Use your own HTTPS reverse proxy pointing at the selected port. First setup creates .env if absent. Edit existing settings in .env and restart the launcher.'
+  }[mode]
+}
+$('mode').onchange=hint
+async function control(action){
+  if(busy)return
+  busy=true
+  if(action!=='state')$('error').textContent=''
+  try{
+    const r=await fetch('/control',{method:'POST',headers:{'X-Launch':token,'Content-Type':'application/json'},body:JSON.stringify({
+      action,mode:$('mode').value,port:$('port').valueAsNumber,auto:$('auto').checked,domain:$('domain').value
+    })})
+    if(!r.ok)throw Error('Open the complete host panel link printed in the console.')
+    const data=await r.json()
+    if(data.error)throw Error(data.error)
+    if(!init||action==='save'||action==='start'){
+      init=true
+      bundled=data.bundled
+      $('mode').value=data.config.mode
+      $('port').value=data.config.port
+      $('auto').checked=data.config.auto
+      $('domain').value=data.domain
+      $('domain').readOnly=!!data.domain
+      hint()
+    }
+    $('version').textContent='CAMPAIGN DESK   /   '+data.version
+    $('status').textContent=data.status
+    $('options').disabled=data.active
+    $('save').disabled=data.active
+    $('start').hidden=data.active
+    $('stop').hidden=!data.active
+    $('access').hidden=!data.url
+    $('open').href=data.url
+    $('url').value=data.links[0]||data.url
+    $('linkLabel').textContent=data.config.mode==='local'?'Local address':'Player link'
+    $('addresses').textContent=data.links.length>1?'Other network addresses · '+data.links.slice(1).join(' · '):''
+    $('update').textContent=data.update
+    if(action==='save')$('error').textContent='Settings saved.'
+  }catch(e){$('error').textContent=e.message}
+  finally{busy=false}
+}
+for(const id of ['start','stop','save','check'])$(id).onclick=()=>control(id==='check'?'update':id)
+$('copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText($('url').value);$('copy').textContent='Copied';setTimeout(()=>$('copy').textContent='Copy link',1500)}
+  catch{$('url').select()}
+}
+control('state')
+setInterval(()=>control('state'),1500)
+</script></html>

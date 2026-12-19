@@ -153,6 +153,15 @@ with sync_playwright() as pw:
     gm.click('#apply')
     expect(gm.locator('#stage')).to_have_text('Supply stage 1')
     expect(axis.locator('#stage')).to_have_text('Supply stage 1')
+    expect(axis.locator('#export')).to_be_hidden()
+    gm.once('dialog',lambda dialog: dialog.accept())
+    with gm.expect_download() as download:
+        gm.click('#export')
+    gm.click('#back')
+    gm.set_input_files('#archive',download.value.path())
+    gm.click('#import')
+    expect(gm.locator('#title')).to_have_text('Field test (copy)')
+    expect(gm.locator('#ledger')).to_contain_text('Recon')
     assert not errors, errors
     browser.close()
     print('Browser checks passed')

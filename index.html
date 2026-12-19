@@ -94,7 +94,7 @@ svg[aria-hidden]{vertical-align:middle;flex-shrink:0}
 #ledger th svg{display:block;margin:0 0 4px auto}
 #weather svg{margin-right:6px;color:#9c521e}
 </style>
-<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.7.0</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
+<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.8.0</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
 <main>
 <section id="access" hidden>
 <small>Field headquarters</small><h1>Campaign desk</h1>
@@ -104,10 +104,12 @@ svg[aria-hidden]{vertical-align:middle;flex-shrink:0}
 </section>
 <div id="lobby" hidden><h1>Your campaigns</h1><div id="cards"></div>
 <div class="grid"><section><h2>Host a campaign</h2><form id="create"><label>Campaign name<input name="name" maxlength="80" required></label><button>Create campaign</button></form></section>
-<section><h2>Join a team</h2><form id="join"><label>Invitation code<input name="code" required></label><button>Join campaign</button></form></section></div></div>
+<section><h2>Join a team</h2><form id="join"><label>Invitation code<input name="code" required></label><button>Join campaign</button></form></section></div>
+<section><h2>Import campaign</h2><p>Start a separate copy with fresh team codes. Accounts, activity, checkpoints and alerts stay on the source host.</p>
+<label>Campaign file · up to 8 MiB<input id="archive" type="file" accept=".json"></label><button id="import">Import as new campaign</button></section></div>
 <div id="desk" hidden>
 <div class="row"><button class="alt" id="back">← Campaigns</button><small id="status"></small></div>
-<h1 id="title"></h1>
+<div class="row"><h1 id="title"></h1><button class="alt" id="export" hidden>Export campaign</button></div>
 <details id="invite"><summary>Team invitation codes</summary><p>Share each reusable code privately with its own side.</p>
 <label>Axis<input readonly id="axis"></label><label>Allies<input readonly id="allies"></label></details>
 <section id="command"></section>
@@ -167,7 +169,7 @@ if(/^#[a-f0-9]{36}$/.test(location.hash)){
 }
 const key=sessionStorage.getItem('deskKey')||''
 async function api(action,data={}){
-  const response=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Desk-Key':key},body:JSON.stringify({action,cid,...data})})
+  const response=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Desk-Key':key,'X-Desk-Import':action==='import'?'1':'0'},body:JSON.stringify({action,cid,...data})})
   const result=await response.json()
   if(result.error)throw Error(result.error)
   return result
@@ -554,6 +556,7 @@ async function refresh(){
     return
   }
   $('title').textContent=state.c.name
+  $('export').hidden=!state.invites
   $('invite').hidden=!state.invites
   for(const id of ['axis','allies'])$(id).value=state.invites?.[id]||''
   renderDesk()
@@ -582,6 +585,23 @@ for(const id of ['auth','create','join']){
     })
   }
 }
+$('export').onclick=()=>run(async()=>{
+  if(!confirm('This file contains both teams’ positions and orders. Save it privately?'))return
+  const {archive}=await api('export')
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(new Blob([JSON.stringify(archive)],{type:'application/json'}))
+  link.download='campaign-'+cid+'-stage-'+archive.stage+'.json'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+})
+$('import').onclick=()=>run(async()=>{
+  const file=$('archive').files[0]
+  if(!file||file.size>8388608)throw Error('Select a campaign JSON file up to 8 MiB.')
+  let archive
+  try{archive=JSON.parse(await file.text())}catch{throw Error('Could not read campaign JSON')}
+  cid=(await api('import',{archive})).cid
+  $('archive').value=''
+})
 $('logout').onclick=()=>run(async()=>{await api('logout');cid=null})
 $('cards').onclick=e=>run(()=>{cid=Number(e.target.dataset.cid)})
 $('back').onclick=()=>run(()=>{cid=null})

@@ -1,3 +1,4 @@
+import {exportCampaign,importCampaign} from './archive.mjs'
 import {notifications} from './discord.mjs'
 import {dedicatedConfig} from './hosting.mjs'
 import {ledger} from './ledger.mjs'
@@ -23,6 +24,8 @@ const inventory=ledger(db,alerts.enqueue)
 if(alerts.configured)setInterval(()=>alerts.flush().catch(()=>console.error('Discord queue unavailable')),1500).unref()
 const sql=q=>db.prepare(q)
 const token=()=>randomBytes(18).toString('hex')
+const port=Number(process.env.DESK_PORT||8787)
+if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Invalid DESK_PORT')
 const online=process.argv.includes('--online')
 const dedicated=process.argv.includes('--dedicated')?dedicatedConfig(process.env):null
 const remote=online||!!dedicated
@@ -73,6 +76,7 @@ async function handle(p,req,res){
     return {user:null}
   }
   const user=session.name
+  if(p.action==='import')return {user,cid:importCampaign(db,user,p.archive)}
   if(p.action==='create'){
     db.exec('BEGIN')
     try{
@@ -99,6 +103,10 @@ async function handle(p,req,res){
     return {user,campaigns,c,invites,discord,...inventory.read(c)}
   }
   check(c,'Access denied')
+  if(p.action==='export'){
+    check(c.side==='GM','GM only')
+    return {archive:exportCampaign(c,inventory.read(c))}
+  }
   if(p.action==='alerts'){
     check(c.side==='GM'&&typeof p.enabled==='boolean','GM only')
     check(alerts.status(c.id)!=='Not configured','Configure a webhook on the host first.')
@@ -134,16 +142,24 @@ createServer(async(req,res)=>{
       check(origin && req.headers.origin===origin && req.headers['x-desk-key']===access,
         'Open the complete private session link from your host.')
     }
+    const sid=req.headers.cookie?.match(/(?:^|; *)session=([a-f0-9]+)/)?.[1]
+    const limit=sessions.get(sid)?.until>Date.now()&&req.headers['x-desk-import']==='1'?8*1024*1024+1024:8192
     let body=''
     req.setEncoding('utf8')
-    for await(const chunk of req){body+=chunk;check(body.length<=8192)}
+    for await(const chunk of req){body+=chunk;check(body.length<=limit,'Request too large')}
     res.end(JSON.stringify(await handle(JSON.parse(body),req,res)))
   }catch(e){
     res.statusCode=400
     res.end(JSON.stringify({error:e.cause==='input'?e.message:'Request failed'}))
   }
-}).listen(8787,((!remote&&process.argv.includes('--lan'))||(dedicated&&process.env.DESK_CONTAINER==='1'))?'0.0.0.0':'127.0.0.1',()=>{
-  if(online)openTunnel(access,url=>{origin=url})
+}).listen(port,((!remote&&process.argv.includes('--lan'))||(dedicated&&process.env.DESK_CONTAINER==='1'))?'0.0.0.0':'127.0.0.1',()=>{
+  if(online)openTunnel(access,url=>{origin=url;process.send?.({url:url+'/#'+access})},port)
   else if(dedicated)console.log('Dedicated host ready for '+origin)
-  else console.log('Open http://127.0.0.1:8787 • Ctrl+C to stop')
+  else console.log('Open http://127.0.0.1:'+port+' • Ctrl+C to stop')
+  if(!online)process.send?.({url:dedicated?origin+'/#'+access:'http://127.0.0.1:'+port})
+
 })
+if(process.send){
+  process.on('message',message=>{if(message==='stop')process.exit(0)})
+  process.once('disconnect',()=>process.exit(0))
+}

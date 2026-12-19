@@ -19,11 +19,12 @@ if(process.argv[2]==='--link'){
   console.log(origin+'/#'+access)
   process.exit(0)
 }
+if(process.argv[2]==='--gui'){await import('./launcher.mjs');process.exitCode=0}else{
 const modes=new Map([['l','--local'],['t','--lan'],['o','--online'],['d','--dedicated']])
 let mode=process.argv[2]
 if(!mode){
   const prompt=createInterface({input:process.stdin,output:process.stdout})
-  console.log('North Africa • Campaign Desk 0.7.0')
+  console.log('North Africa • Campaign Desk 0.8.0')
   const answer=await prompt.question('[L] Local   [T] Trusted LAN   [O] Online via Cloudflare\n[D] Dedicated HTTPS host\nChoose L, T, O or D and press Enter: ')
   prompt.close()
   mode=modes.get(answer.trim().toLowerCase())
@@ -34,3 +35,4 @@ if(![...modes.values()].includes(mode)||process.argv.length>3){
 }
 process.argv[2]=mode
 await import('./server.mjs')
+}

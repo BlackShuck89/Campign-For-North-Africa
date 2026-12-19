@@ -1,8 +1,31 @@
-# North Africa • Campaign Desk 0.7.0
+# North Africa • Campaign Desk 0.8.0
 
 Self-hosted multiplayer campaign assistant with shared inventories, per-formation logistics plans and GM stage review. Enter your own formations, orders and rates. This release uses configurable calculations. The map and rules are original. No published game assets are included.
 
 ![Map counters, supply symbols and route patterns](field-key.svg)
+
+## Version 0.8 · Portable host and campaign files
+
+### Start the graphical launcher
+
+Open the latest successful [GitHub Actions run](https://github.com/BlackShuck89/Campign-For-North-Africa/actions/workflows/platforms.yml) while signed in and download the CampaignDesk artifact matching your operating system and processor. Unpack the outer download and the portable archive inside into a writable folder. Portable builds include Node.js 24 and a checksum-verified Cloudflare tunnel helper. No system installation is needed for local, LAN or temporary online hosting. A browser is still required.
+
+| Host | Start |
+|---|---|
+| Windows x64 | Double-click Start.cmd |
+| Linux x64 | Run `sh Start.sh` in the extracted folder |
+| macOS Apple silicon | Run `sh Start.command` in Terminal |
+
+The launcher opens a browser panel on the host computer. If it does not open automatically, use the private console link. Keep the console running and never share that panel link. Select the mode and port, then **Start server**. Open the campaign desk and share only the player link. Stop the server in the panel before closing the console. Closing the browser tab alone leaves the launcher running.
+
+Settings persist in launcher-settings.json. Update checks are opt-in at startup or manual via **Check for updates**. The launcher requests version.json from the repository's main branch and never installs an update automatically. GitHub Actions downloads expire. The source ZIP does not contain the portable runtimes. Source users need Node.js 24 and cloudflared for temporary online games. Use `node start.mjs` for the console menu or `node start.mjs --gui` for the panel.
+
+**Dedicated mode** still requires DNS and an HTTPS proxy. On first setup the panel can create .env from your hostname. Match the proxy's upstream port to your selection. The existing Docker workflow is separate and uses 8787. For terminal commands on portable builds substitute runtime/node (runtime\\node.exe on Windows) for node.
+
+### Move a campaign or upgrade
+
+- **Full upgrade** — Stop the host. Back up campaign.sqlite separately. Copy it into the new folder with .env and launcher-settings.json if present. Preserve custom database locations. This keeps accounts, history, team codes, checkpoints and notification settings.
+- **Portable copy** — The GM chooses **Export campaign**. Treat the JSON as private because it contains both sides' positions, inventories and pending orders. From the signed-in lobby choose **Import as new campaign**. The import creates a separate campaign with the importer as GM. It preserves stage, weather, readiness mode, formation links, aircraft and orders. It starts unlocked with fresh team codes and no prior members, checkpoints, history or Discord settings. Limits are 8 MiB and 5,000 formations. Import only files you trust.
 
 ## Version 0.7 · Stable online hosting and Discord
 
@@ -132,7 +155,7 @@ Any of the three systems can run the server. Players can mix operating systems a
 | Linux | `sh Start.sh` | `sh Start.sh --local` | `sh Start.sh --lan` | `sh Start.sh --online` |
 | macOS | `sh Start.command` | `sh Start.command --local` | `sh Start.command --lan` | `sh Start.command --online` |
 
-On macOS, optionally run `chmod +x Start.command` to enable double-click launch. In the menu choose **L**, **T** or **O** and press Enter.
+On macOS, optionally run `chmod +x Start.command` to enable double-click launch. Select a mode in the panel and press **Start server**.
 
 ### Headless or dedicated host
 
