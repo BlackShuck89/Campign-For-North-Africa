@@ -1,0 +1,130 @@
+import {createHash,randomInt} from 'node:crypto'
+import {blank,forecast,quantities,validate} from './logistics.mjs'
+
+const sides=['Axis','Allies']
+const stale='Record changed. Close and reopen to review the latest values.'
+function check(ok,message){
+  if(!ok)throw new Error(message,{cause:'input'})
+}
+export function ledger(db){
+  const sql=q=>db.prepare(q)
+  function transaction(fn){
+    db.exec('BEGIN IMMEDIATE')
+    try{
+      const value=fn()
+      db.exec('COMMIT')
+      return value
+    }catch(e){db.exec('ROLLBACK');throw e}
+  }
+  transaction(()=>{
+    // Additive migration of existing v0.1 saves. No rows are rewritten.
+    for(const [table,key,type] of [
+      ['units','plan',"TEXT NOT NULL DEFAULT '{}'"],
+      ['units','workshop',"TEXT NOT NULL DEFAULT '[0,0]'"],
+      ['campaigns','stage','INTEGER NOT NULL DEFAULT 1']
+    ]){
+      if(!sql('PRAGMA table_info('+table+')').all().some(col=>col.name===key))
+        db.exec('ALTER TABLE '+table+' ADD COLUMN '+key+' '+type)
+    }
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS events(
+        id INTEGER PRIMARY KEY, cid INTEGER, side TEXT, stage INTEGER, actor TEXT,
+        kind TEXT, detail TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS event_lookup ON events(cid,side,id);
+      CREATE INDEX IF NOT EXISTS team_units ON units(cid,side);
+    `)
+  })
+  function unpack(row){
+    return {...row,stock:JSON.parse(row.stock),workshop:JSON.parse(row.workshop),plan:{...blank,...JSON.parse(row.plan)}}
+  }
+  function read(c){
+    const stage=sql('SELECT stage FROM campaigns WHERE id=?').get(c.id).stage
+    const units=sql("SELECT * FROM units WHERE cid=? AND (side=? OR ?='GM') ORDER BY name,id")
+      .all(c.id,c.side,c.side).map(unpack)
+    const review=c.side==='GM'?createHash('sha256').update(JSON.stringify([c.id,stage,units])).digest('hex'):null
+    return {stage,units,review}
+  }
+  function history(c,side,before){
+    check(sides.includes(side)&&(side===c.side||c.side==='GM'),'Access denied')
+    check(Number.isSafeInteger(before)&&before>0,'Invalid cursor')
+    return sql('SELECT * FROM events WHERE cid=? AND side=? AND id<? ORDER BY id DESC LIMIT 25')
+      .all(c.id,side,before).map(e=>({...e,detail:JSON.parse(e.detail)}))
+  }
+  function write(c,user,p){
+    return transaction(()=>{
+      const {side,action}=p
+      const stage=sql('SELECT stage FROM campaigns WHERE id=?').get(c.id).stage
+      function log(team,kind,detail){
+        sql('INSERT INTO events(cid,side,stage,actor,kind,detail) VALUES(?,?,?,?,?,?)')
+          .run(c.id,team,stage,user,kind,JSON.stringify(detail))
+      }
+      function find(id,revision){
+        const row=sql('SELECT * FROM units WHERE cid=? AND side=? AND id=? AND revision=?')
+          .get(c.id,side,id,revision)
+        check(row,stale)
+        return unpack(row)
+      }
+      function update(u){
+        sql('UPDATE units SET name=?,stock=?,plan=?,workshop=?,editor=?,revision=revision+1 WHERE id=? AND cid=? AND side=?')
+          .run(u.name,JSON.stringify(u.stock),JSON.stringify(u.plan),JSON.stringify(u.workshop),user,u.id,c.id,u.side)
+      }
+      if(action==='advance'){
+        check(c.side==='GM','GM only')
+        const current=read(c)
+        check(current.units.length,'Add at least one formation')
+        check(p.review===current.review,'Stage or inventory changed. Reopen the review.')
+        for(const u of current.units){
+          const result=forecast(u)
+          check(!result.issues.length,u.name+' · '+result.issues.join(', '))
+          log(u.side,'stage',{unit:u,result})
+          update({...u,stock:result.after,workshop:result.queued,plan:{...u.plan,km:0,ammo:0}})
+        }
+        sql('UPDATE campaigns SET stage=stage+1 WHERE id=?').run(c.id)
+        return
+      }
+      check(sides.includes(side)&&(side===c.side||c.side==='GM'),'Access denied')
+      if(action==='save'){
+        check(quantities(p.stock,7),'Use whole quantities from 0 to 999999999')
+        check(typeof p.name==='string'&&p.name.trim()&&p.name.length<=80,'Enter a name of 1–80 characters')
+        const name=p.name.trim()
+        const old=p.id==null?null:find(p.id,p.revision)
+        const workshop=p.workshop??old?.workshop??[0,0]
+        check(quantities(workshop,2),'Invalid workshop counts')
+        if(old){
+          update({...old,name,stock:p.stock,workshop})
+        }else{
+          // Avoid reusing a deleted row ID while another player has a stale form.
+          sql('INSERT INTO units(id,name,stock,editor,cid,side,revision,workshop) VALUES(?,?,?,?,?,?,1,?)')
+            .run(randomInt(1,2**47),name,JSON.stringify(p.stock),user,c.id,side,JSON.stringify(workshop))
+        }
+        log(side,old?'edit':'create',{name,stock:p.stock,workshop,old})
+      }else if(action==='remove'){
+        check(c.side==='GM','GM only')
+        const u=find(p.id,p.revision)
+        sql('DELETE FROM units WHERE id=?').run(u.id)
+        log(side,'delete',u)
+      }else if(action==='plan'){
+        const u=find(p.id,p.revision)
+        const error=validate(p.plan)
+        check(!error,error)
+        update({...u,plan:p.plan})
+        log(side,'plan',{name:u.name,plan:p.plan})
+      }else if(action==='transfer'){
+        const a=find(p.id,p.revision)
+        const b=find(p.to,p.toRevision)
+        check(a.id!==b.id,'Select a different destination')
+        check(quantities(p.amounts,4)&&p.amounts.some(Boolean),'Enter at least one positive whole quantity')
+        p.amounts.forEach((n,i)=>{
+          a.stock[i+1]-=n
+          b.stock[i+1]+=n
+        })
+        check(quantities(a.stock,7)&&quantities(b.stock,7),'Insufficient stock or receiving capacity')
+        update(a)
+        update(b)
+        log(side,'transfer',{from:a.name,to:b.name,amounts:p.amounts})
+      }else check(false,'Unknown command')
+    })
+  }
+  return {read,write,history}
+}

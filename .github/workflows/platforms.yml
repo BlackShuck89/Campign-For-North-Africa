@@ -18,3 +18,25 @@ jobs:
       - run: node test.mjs
       - run: node test.mjs --lan
       - run: node test.mjs --mock-online
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright
+      - name: Exercise three player sessions in Chrome
+        env:
+          BROWSER_CHANNEL: chrome
+          CAMPAIGN_DB: ':memory:'
+        run: |
+          node start.mjs --local &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl --fail --retry 5 --retry-connrefused http://127.0.0.1:8787/ -o /dev/null
+          python smoke.py

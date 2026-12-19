@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
-import {spawn} from 'node:child_process'
+import {spawn,spawnSync} from 'node:child_process'
 import {once} from 'node:events'
 import {mkdtempSync,rmSync,readFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {Script} from 'node:vm'
+import {blank,forecast,validate} from './logistics.mjs'
+import {DatabaseSync} from 'node:sqlite'
 
-new Script(readFileSync('index.html','utf8').split('<script>')[1].split('</script>')[0])
+const browser=readFileSync('index.html','utf8').split('<script type="module">')[1].split('</script>')[0]
+const syntax=spawnSync(process.execPath,['--input-type=module','--check'],{input:browser})
+assert.equal(syntax.status,0,String(syntax.stderr))
 const dir=mkdtempSync(join(tmpdir(),'desk-'))
 let server
 const online=process.argv.includes('--mock-online')
@@ -46,6 +49,21 @@ async function player(name,action='register'){
   return call
 }
 try{
+  assert.ok(validate({...blank,food:0.001}))
+  assert.ok(validate({...blank,km:-1}))
+  assert.equal(validate({...blank,truck:0.29}),undefined)
+  assert.deepEqual(forecast({stock:[100,100,100,100,0,1,0],workshop:[0,0],
+    plan:{...blank,km:100,truck:0.29,water:0.29,food:0.07}}).use,[29,29,7,0])
+  const db=new DatabaseSync(join(dir,'db'))
+  db.exec(`
+    CREATE TABLE campaigns(id INTEGER PRIMARY KEY,name TEXT,axis TEXT UNIQUE,allies TEXT UNIQUE);
+    CREATE TABLE members(cid INTEGER,user TEXT,side TEXT,PRIMARY KEY(cid,user));
+    CREATE TABLE units(id INTEGER PRIMARY KEY,cid INTEGER,side TEXT,name TEXT,stock TEXT,revision INTEGER,editor TEXT);
+    INSERT INTO campaigns VALUES(1,'Old save','red','blue');
+    INSERT INTO members VALUES(1,'host','GM');
+    INSERT INTO units VALUES(1,1,'Axis','Legacy','[1,2,3,4,5,6,7]',4,'host');
+  `)
+  db.close()
   await start()
   const [gm,a,b]=await Promise.all(['host','axis','allies'].map(n=>player(n)))
   cid=(await gm('create',{name:'Test'})).cid
@@ -71,9 +89,75 @@ try{
   assert.deepEqual(restored.stock,unit.stock)
   await again('remove',restored)
   assert.deepEqual((await again('state')).units,[])
-  await again('logout')
-  assert.equal((await again('state')).user,null)
-  console.log('Passed access, inventory, concurrent edit, restart and session checks')
+  // Keep a real 0.1-style row across startup, upgrades and restarts.
+  const legacy=(await again('state',{cid:1})).units[0]
+  assert.deepEqual(legacy.stock,[1,2,3,4,5,6,7])
+  assert.deepEqual(legacy.workshop,[0,0])
+  assert.deepEqual(legacy.plan,blank)
+  assert.equal(legacy.revision,4)
+  const team=await player('axis','login')
+  const opponent=await player('allies','login')
+  const side='Axis'
+  const recon={side,name:'A Recon',stock:[10,100,80,20,10,10,2],workshop:[3,2]}
+  const depot={side,name:'Base',stock:[0,200,300,100,20,0,0]}
+  const far={side:'Allies',name:'Z Brigade',stock:[20,1,1,1,0,0,0]}
+  for(const row of [recon,depot,far])assert.equal((await again('save',row)).user,'host')
+  const [first,base,enemyUnit]=(await again('state')).units
+  const plan={...blank,water:5,cooking:1.5,food:1.25,truck:0.25,tank:1.5,km:20,
+    ammo:3,loss:5,wear:25,fixTrucks:1,fixTanks:5}
+  const ref=u=>({id:u.id,revision:u.revision,side:u.side})
+  const move=(from,to,amounts)=>({...ref(from),to:to.id,toRevision:to.revision,amounts})
+  const oldReview=(await again('state')).review
+  assert.ok((await team('plan',{...ref(first),plan:{...plan,wear:101}})).error)
+  assert.ok((await opponent('plan',{...ref(first),plan})).error)
+  assert.equal((await team('plan',{...ref(first),plan})).user,'axis')
+  assert.ok((await team('transfer',move(base,first,[20,0,0,0]))).error)
+  assert.ok((await team('transfer',move(base,enemyUnit,[1,0,0,0]))).error)
+  assert.ok((await team('transfer',move(base,legacy,[1,0,0,0]))).error)
+  assert.ok((await team('transfer',move(base,base,[1,0,0,0]))).error)
+  const current=(await team('state')).units[0]
+  for(const amounts of [[201,0,0,0],[0,0,0,0],[0,-1,0,0],[1.5,0,0,0]]){
+    assert.ok((await team('transfer',move(base,current,amounts))).error)
+  }
+  const order=move(base,current,[40,10,2,5])
+  assert.equal((await team('transfer',order)).user,'axis')
+  assert.ok((await team('transfer',order)).error)
+  assert.deepEqual((await team('state')).units.map(u=>u.stock),[
+    [10,140,90,22,15,10,2],[0,160,290,98,15,0,0]])
+  assert.equal((await team('history',{side})).events[0].kind,'transfer')
+  assert.ok((await opponent('history',{side})).error)
+  assert.equal((await opponent('state')).review,null)
+  assert.ok((await again('advance',{review:oldReview})).error)
+  await opponent('plan',{...ref(enemyUnit),plan:{...blank,water:1}})
+  const before=await again('state')
+  assert.ok((await team('advance',{review:before.review})).error)
+  assert.match((await again('advance',{review:before.review})).error,/short by 19/)
+  assert.deepEqual(await again('state'),before)
+  assert.equal((await team('history',{side})).events[0].kind,'transfer')
+  const last=before.units.at(-1)
+  await opponent('save',{...last,stock:[20,1,20,1,0,0,0]})
+  const review=(await again('state')).review
+  const attempts=await Promise.all([again('advance',{review}),again('advance',{review})])
+  assert.equal(attempts.filter(r=>r.user==='host').length,1)
+  const stageTwo=await again('state')
+  assert.equal(stageTwo.stage,2)
+  const ready=stageTwo.units[0]
+  assert.deepEqual(ready.stock,[10,23,25,9,12,8,3])
+  assert.deepEqual(ready.workshop,[5,1])
+  assert.deepEqual(ready.plan,{...plan,km:0,ammo:0})
+  assert.equal(stageTwo.units[2].stock[2],0)
+  assert.ok((await opponent('history',{side:'Allies'})).events.every(e=>e.side==='Allies'))
+  await stop()
+  await start()
+  const restoredGM=await player('host','login')
+  assert.deepEqual(await restoredGM('state'),stageTwo)
+  const events=(await restoredGM('history',{side})).events
+  assert.equal(events[0].kind,'stage')
+  assert.deepEqual(events.find(e=>e.kind==='stage'&&e.detail.unit.id===first.id).detail.result.use,[117,65,13,3])
+  assert.equal((await restoredGM('history',{side,before:events[0].id})).events[0].id,events[1].id)
+  await restoredGM('logout')
+  assert.equal((await restoredGM('state')).user,null)
+  console.log('Passed v0.1 migration, inventory, transfers, forecasts, rollback, stage, access, concurrency and restart checks')
 }finally{
   await stop()
   rmSync(dir,{recursive:true,force:true})

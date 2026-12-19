@@ -32,8 +32,37 @@ h1,p{overflow-wrap:anywhere}
 #fields{grid-template-columns:1fr 1fr;gap:0 12px}
 #fields label{min-width:0}
 [hidden]{display:none!important}
+select{display:block;width:100%;font:inherit;color:inherit;background:white;padding:12px;border-radius:5px;border:1px solid #babcae;margin:6px 0 18px}
+button:disabled{opacity:.52;cursor:default}
+#task{width:min(1010px,96%);max-height:92dvh;padding:0}
+#taskBody{padding:0 22px}
+#taskTitle{font-size:24px;overflow-wrap:anywhere;margin:0;flex:1}
+#taskForm>.row{position:sticky;z-index:2;padding:15px 22px;background:#fffdf6}
+#taskForm>.row:first-child{top:0;border-bottom:1px solid #dedbcc;margin-bottom:14px}
+#taskForm>.row:last-child{bottom:0;border-top:1px solid #dedbcc;margin-top:16px}
+#taskError{max-width:65%;overflow-wrap:anywhere}
+#taskError,#problem,.short{color:#a03215;font-weight:700}
+#stageBar{background:#173c35;color:#fffcf0;border:none;padding:18px 22px}
+#stageBar .short{color:#ffd49d}
+#stageBar button{background:#f3c48e;color:#23392f}
+#stage{font:bold 22px Georgia}
+#summary{display:block}
+.muted{font-size:14px;color:#52645e}
+.tools{display:flex;flex-wrap:wrap;gap:6px}
+.unit .tools{margin:6px 0}
+.unit button{padding:5px 10px;font-size:14px}
+.unit{white-space:normal;min-width:201px;max-width:270px;overflow-wrap:anywhere}
+.projection{color:#286756;font-size:15px}
+.scroll{overflow:auto}
+#task td,#task th{padding:9px 7px;font-size:14px}
+.split,.pair{display:grid;gap:18px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.pair{gap:0 12px;margin-top:12px;font-size:14px}
+.pair label{display:flex;flex-direction:column;justify-content:flex-end;min-width:0}
+article{padding:15px 0;border-top:1px solid #dedbcc;overflow-wrap:anywhere}
+h3{margin:5px 0 10px}
+@media(max-width:880px){.split{grid-template-columns:1fr}section{padding:14px}#taskBody{padding:0 12px}}
 </style>
-<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.1.2</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
+<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.2.0</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
 <main>
 <section id="access" hidden>
 <small>Field headquarters</small><h1>Campaign desk</h1>
@@ -49,6 +78,7 @@ h1,p{overflow-wrap:anywhere}
 <h1 id="title"></h1>
 <details id="invite"><summary>Team invitation codes</summary><p>Share each reusable code privately with its own side.</p>
 <label>Axis<input readonly id="axis"></label><label>Allies<input readonly id="allies"></label></details>
+<section class="row" id="stageBar"><div><span id="stage"></span><span id="summary"></span></div><button id="review">Review stage</button></section>
 <div id="ledger"></div>
 </div>
 <div id="notice" role="alert" hidden></div>
@@ -57,11 +87,17 @@ h1,p{overflow-wrap:anywhere}
 <label>Formation name<input required maxlength="80" id="unit"></label>
 <div id="fields" class="grid"></div><p id="problem" role="alert"></p>
 <div class="row"><button>Save formation</button><button type="button" id="remove">Delete</button></div></form></dialog>
-<script>
+<dialog id="task"><form id="taskForm">
+<div class="row"><h2 id="taskTitle"></h2><button type="button" id="dismiss" class="alt">Close</button></div>
+<div id="taskBody"></div>
+<div class="row"><span id="taskError" role="alert"></span><button id="apply">Apply</button></div>
+</form></dialog>
+<script type="module">
+import {fields,forecast,validate,supplies,vehicles} from './logistics.mjs' 
 const $=id=>document.getElementById(id)
 const labels=['Personnel','Fuel (L)','Water (L)','Food (kg)','Ammo (kg)','Trucks','Tanks']
 const escapeText=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
-$('fields').innerHTML=labels.map(l=>'<label>'+l+'<input type="number" required min="0" max="999999999"></label>').join('')
+$('fields').innerHTML=[...labels,'Trucks in shop','Tanks in shop'].map(l=>'<label>'+l+'<input type="number" required min="0" max="999999999"></label>').join('')
 const inputs=[...$('fields').querySelectorAll('input')]
 let cid=null,state={user:null},generation=0,draft,busy=false
 if(location.protocol!=='https:' && location.hostname.endsWith('.trycloudflare.com')){location.replace('https://'+location.host+location.pathname+location.hash);throw Error('HTTPS required')}
@@ -80,22 +116,153 @@ function warn(message){
   $('notice').hidden=!message
   $('notice').textContent=message
 }
+const fmt=n=>n.toLocaleString('en-US')
+const sum=(items,field,i)=>items.reduce((total,item)=>total+item[field][i],0)
+const cells=values=>values.map(v=>'<td class="'+(v<0?'short':'')+'">'+fmt(v)+'</td>').join('')
+const heads=names=>names.map(l=>'<th>'+l+'</th>').join('')
+function renderDesk(){
+  const count=state.units.filter(u=>forecast(u).issues.length).length
+  $('stage').textContent='Supply stage '+state.stage
+  $('summary').textContent=!state.units.length?'Add a formation to start planning.':
+    count?count+' formations need attention':'All planned costs are covered'
+  $('summary').className=count?'short':''
+  $('review').hidden=!state.invites
+  $('review').disabled=!state.units.length
+  $('ledger').innerHTML=(state.invites?['Axis','Allies']:[state.c.side]).map(table).join('')
+}
 function table(side){
   const units=state.units.filter(u=>u.side===side)
   const people=state.roster.filter(m=>m.side===side).map(m=>escapeText(m.user))
-  const cells=values=>values.map(v=>'<td>'+v.toLocaleString()+'</td>').join('')
-  return `<section><div class="row"><h2>${side} · ${units.length} formations</h2>
-  <button data-side="${side}">+ Add formation</button></div>
+  const projections=units.map(forecast)
+  const rows=units.map((u,i)=>{
+    const r=projections[i]
+    return `<tr><td class="unit"><strong>${escapeText(u.name)}</strong>
+      <div class="tools"><button data-op="plan" data-id="${u.id}">Plan</button>
+      <button class="alt" data-op="edit" data-id="${u.id}">Edit</button>
+      <button class="alt" data-op="transfer" data-id="${u.id}" ${units.length<2?'disabled title="Add a second formation on this side"':''}>Send</button></div>
+      <span class="muted">Edited by ${escapeText(u.editor)}</span></td>
+      ${u.stock.map((v,j)=>`<td>${fmt(v)}<div class="${r.after[j]<0?'short':'projection'}">${fmt(r.after[j])}</div>
+      ${j>4?'<span class="muted">Shop '+fmt(u.workshop[j-5])+' → '+fmt(r.queued[j-5])+'</span>':''}</td>`).join('')}</tr>
+      ${r.issues.length?'<tr><td colspan="8" class="short">'+r.issues.join(' · ')+'</td></tr>':''}`
+  }).join('')
+  return `<section data-side="${side}"><div class="row"><h2>${side} · ${units.length} formations</h2>
+  <div class="tools"><button class="alt" data-op="history">Activity</button><button data-op="add">+ Add formation</button></div></div>
   <p>Team members · ${people.join(', ')||'No players yet'}</p>
-  <div style="overflow:auto"><table><thead><tr><th>Formation</th>${labels.map(l=>'<th>'+l+'</th>').join('')}<th>Edited by</th><th></th></tr></thead>
-  <tbody>${units.map(u=>'<tr><td>'+escapeText(u.name)+'</td>'+cells(u.stock)+'<td>'+escapeText(u.editor)+'</td><td><button class="alt" data-side="'+side+'" data-id="'+u.id+'">Edit</button></td></tr>').join('')}</tbody>
-  <tfoot><tr><td>Total</td>${cells(labels.map((_,i)=>units.reduce((sum,u)=>sum+u.stock[i],0)))}<td colspan="2"></td></tr></tfoot></table></div></section>`
+  ${units.length?`<p class="muted">On hand above · Projected balance below · Shop shows vehicles awaiting repair</p>
+  <div class="scroll"><table><thead><tr><th>Formation</th>${heads(labels)}</tr></thead>
+  <tbody>${rows}</tbody>
+  <tfoot><tr><td>On hand</td>${cells(labels.map((_,i)=>sum(units,'stock',i)))}</tr>
+  <tr><td>After stage</td>${cells(labels.map((_,i)=>sum(projections,'after',i)))}</tr></tfoot></table></div>`:
+  '<p class="muted">Add a unit or a supply depot. Use zero personnel for an unstaffed depot.</p>'}</section>`
+}
+function report(u){
+  const r=forecast(u)
+  return `<div class="scroll"><table><thead><tr><th>Supply</th><th>On hand</th><th>Use</th><th>After</th></tr></thead>
+  <tbody>${supplies.map((s,i)=>'<tr><td>'+s+'</td>'+cells([u.stock[i+1],r.use[i],r.after[i+1]])+'</tr>').join('')}</tbody></table></div>
+  <p class="muted">Fuel includes ${fmt(r.driving)} L for movement and ${fmt(r.evaporation)} L lost to evaporation.</p>
+  <div class="scroll"><table><thead><tr><th>Fleet</th><th>Breakdowns</th><th>Repaired</th><th>Ready</th><th>In shop</th></tr></thead>
+  <tbody>${vehicles.map((s,i)=>'<tr><td>'+s+'</td>'+cells([r.broken[i],r.fixed[i],r.after[i+5],r.queued[i]])+'</tr>').join('')}</tbody></table></div>
+  ${r.issues.length?'<p class="short">'+r.issues.join(' · ')+'</p>':''}`
+}
+function openTask(title,body,action,save){
+  $('taskTitle').textContent=title
+  $('taskBody').innerHTML=body
+  $('taskError').textContent=''
+  $('apply').hidden=!action
+  $('apply').textContent=action||''
+  $('taskForm').onsubmit=e=>{
+    e.preventDefault()
+    if(action)run(async()=>{await save();$('task').close()})
+  }
+  $('task').showModal()
+  $('task').scrollTop=0
+}
+$('dismiss').onclick=()=>$('task').close()
+const reference=u=>({id:u.id,side:u.side,revision:u.revision})
+function numberField(key,label,max,value,decimal){
+  return `<label>${label}<input name="${key}" type="number" min="0" max="${max}" step="${decimal?'0.01':'1'}" value="${value}" required></label>`
+}
+function planTask(u){
+  const form=$('taskForm')
+  const values=()=>Object.fromEntries(fields.map(([k])=>[k,form.elements.namedItem(k).valueAsNumber]))
+  const group=items=>items.map(([k,l,max,dec])=>numberField(k,l,max,u.plan[k],dec)).join('')
+  openTask('Plan · '+u.name,`
+    <div class="split"><div><small>Stage ${state.stage} only</small>
+    <div class="pair">${group(fields.slice(0,2))}</div>
+    <small>Recurring rates per stage</small>
+    <div class="pair">${group(fields.slice(2))}</div></div>
+    <div><small>Projected results · ${fmt(u.stock[0])} personnel</small><div id="projection" aria-live="polite"></div>
+    <p class="muted">Distance applies to every ready vehicle. Cooking water is extra. Losses use opening stocks. Breakdowns enter the shop after repairs. Only distance and ammo reset each stage.</p>
+    <p class="muted">Set your group's rates. Zero turns off a cost.</p></div></div>`,'Save plan',()=>api('plan',{...reference(u),plan:values()}))
+  const preview=()=>{
+    const plan=values()
+    const error=validate(plan)
+    $('projection').innerHTML=error?'<p class="short">'+error+'</p>':report({...u,plan})
+  }
+  $('taskBody').oninput=preview
+  preview()
+}
+function transferTask(u){
+  const targets=state.units.filter(v=>v.side===u.side&&v.id!==u.id)
+  const amounts=()=>supplies.map((_,i)=>$('taskForm').elements.namedItem('amount'+i).valueAsNumber)
+  const target=()=>targets[$('destination').selectedIndex]
+  openTask('Send from '+u.name,`
+    <label>Destination<select id="destination">${targets.map(v=>'<option>'+escapeText(v.name)+'</option>').join('')}</select></label>
+    <div class="pair">${supplies.map((s,i)=>numberField('amount'+i,s,u.stock[i+1],0,false)).join('')}</div>
+    <div id="balances"></div><p>Transfers move stock immediately. Both plans will use the new balances.</p>`,
+    'Transfer supplies',()=>api('transfer',{...reference(u),to:target().id,toRevision:target().revision,amounts:amounts()}))
+  const preview=()=>{
+    const values=amounts()
+    $('balances').innerHTML='<div class="scroll"><table><thead><tr><th>After transfer</th>'+heads(supplies)+'</tr></thead><tbody>'+
+      [u,target()].map((v,j)=>'<tr><td>'+escapeText(v.name)+'</td>'+cells(values.map((n,i)=>v.stock[i+1]+(j?1:-1)*(n||0)))+'</tr>').join('')+'</tbody></table></div>'
+  }
+  $('taskBody').oninput=preview
+  preview()
+}
+$('task').onclose=()=>{$('taskBody').oninput=null}
+$('review').onclick=()=>{
+  const {review,units,stage}=state
+  const blocked=units.some(u=>forecast(u).issues.length)
+  const banner=blocked?'<p class="short">Resolve the highlighted shortages or capacity issues first.</p>':
+    '<p>This updates both teams immediately. Distance and ammo orders reset. Recurring rates carry forward. This cannot be undone.</p>'
+  openTask('Review stage '+stage,banner+units.map(u=>'<article><h3>'+u.side+' · '+escapeText(u.name)+'</h3>'+report(u)+'</article>').join(''),
+    blocked?null:'Apply stage '+stage+' to both teams',()=>api('advance',{review}))
+}
+function entry(e){
+  const d=e.detail
+  const list=(names,values)=>names.map((name,i)=>name+' '+fmt(values[i])).join(' · ')
+  let title=d.name,body=''
+  if(e.kind==='stage'){
+    title=d.unit.name
+    body=report(d.unit)
+  }else if(e.kind==='transfer'){
+    title=d.from+' → '+d.to
+    body=list(supplies,d.amounts)
+  }else if(e.kind==='plan'){
+    body=fields.map(([k,l])=>l+' '+fmt(d.plan[k])).join(' · ')
+  }else{
+    body=list(labels,d.stock)+' · In shop '+list(vehicles,d.workshop)
+  }
+  return `<article><small>Stage ${e.stage} / ${e.kind} / ${escapeText(e.actor)}</small>
+    <h3>${escapeText(title)}</h3>${body}<p class="muted">${e.created} UTC</p></article>`
+}
+function historyTask(side){
+  openTask(side+' activity','<div id="events"></div><button type="button" class="alt" id="older">Load older entries</button>')
+  const box=$('events'),button=$('older')
+  let before
+  button.onclick=()=>run(async()=>{
+    const {events}=await api('history',{side,before})
+    box.insertAdjacentHTML('beforeend',events.map(entry).join('')||'<p>No more activity.</p>')
+    button.hidden=events.length<25
+    before=events.at(-1)?.id
+  })
+  button.click()
 }
 async function refresh(){
   const ticket=++generation
   const next=await api('state')
   if(ticket!==generation)return
-  if(!next.user || next.user!==state.user)$('modal').close()
+  if(!next.user || next.user!==state.user){$('modal').close();$('task').close()}
   $('access').hidden=!!next.user
   $('account').hidden=!next.user
   $('lobby').hidden=!next.user||!!next.c
@@ -112,14 +279,15 @@ async function refresh(){
   $('title').textContent=state.c.name
   $('invite').hidden=!state.invites
   for(const id of ['axis','allies'])$(id).value=state.invites?.[id]||''
-  $('ledger').innerHTML=(state.invites?['Axis','Allies']:[state.c.side]).map(table).join('')
+  renderDesk()
 }
 async function run(fn){
   if(busy)return
   busy=true
   warn('')
   try{await fn();await refresh()}
-  catch(e){if($('modal').open)$('problem').textContent=e.message
+  catch(e){if($('task').open)$('taskError').textContent=e.message
+    else if($('modal').open)$('problem').textContent=e.message
     else warn(e.message)}
   finally{busy=false}
 }
@@ -137,13 +305,18 @@ $('logout').onclick=()=>run(async()=>{await api('logout');cid=null})
 $('cards').onclick=e=>run(()=>{cid=Number(e.target.dataset.cid)})
 $('back').onclick=()=>run(()=>{cid=null})
 $('ledger').onclick=e=>{
-  const {side,id}=e.target.dataset
-  if(!side)return
+  const {op,id}=e.target.dataset
+  if(!op||busy)return
+  const {side}=e.target.closest('section').dataset
   const u=state.units.find(x=>x.id===Number(id))
+  if(op==='plan')return planTask(u)
+  if(op==='transfer')return transferTask(u)
+  if(op==='history')return historyTask(side)
   draft={side,id:u?.id,revision:u?.revision}
   $('heading').textContent=side+' formation'
   $('unit').value=u?.name||''
-  inputs.forEach((el,i)=>el.value=u?.stock[i]??0)
+  const counts=u?[...u.stock,...u.workshop]:[]
+  inputs.forEach((el,i)=>el.value=counts[i]??0)
   $('remove').hidden=!u||!state.invites
   $('problem').textContent=''
   $('modal').showModal()
@@ -151,7 +324,7 @@ $('ledger').onclick=e=>{
 $('close').onclick=()=>$('modal').close()
 function commit(action){
   run(async()=>{
-    await api(action,{...draft,name:$('unit').value,stock:inputs.map(el=>el.valueAsNumber)})
+    await api(action,{...draft,name:$('unit').value,stock:inputs.slice(0,7).map(el=>el.valueAsNumber),workshop:inputs.slice(7).map(el=>el.valueAsNumber)})
     $('modal').close()
   })
 }

@@ -1,3 +1,5 @@
+import {ledger} from './ledger.mjs'
+const engine=readFileSync(new URL('./logistics.mjs',import.meta.url))
 import {openTunnel} from './online.mjs'
 import {createServer} from 'node:http'
 import {DatabaseSync} from 'node:sqlite'
@@ -13,6 +15,7 @@ CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY,name TEXT,axis TEXT 
 CREATE TABLE IF NOT EXISTS members(cid INTEGER,user TEXT,side TEXT,PRIMARY KEY(cid,user));
 CREATE TABLE IF NOT EXISTS units(id INTEGER PRIMARY KEY,cid INTEGER,side TEXT,name TEXT,stock TEXT,revision INTEGER,editor TEXT);
 `)
+const inventory=ledger(db)
 const sql=q=>db.prepare(q)
 const token=()=>randomBytes(18).toString('hex')
 const online=process.argv.includes('--online')
@@ -58,7 +61,10 @@ async function handle(p,req,res){
     return {user:name}
   }
   if(p.action==='logout') sessions.delete(sid)
-  if(!sessions.has(sid)||session.until<Date.now()) return {user:null}
+  if(!sessions.has(sid)||session.until<Date.now()){
+    check(['state','logout'].includes(p.action),'Session expired. Sign in again.')
+    return {user:null}
+  }
   const user=session.name
   if(p.action==='create'){
     db.exec('BEGIN')
@@ -82,25 +88,13 @@ async function handle(p,req,res){
     if(!c)return {user,campaigns}
     const filter=" WHERE cid=? AND (side=? OR ?='GM')"
     const args=[c.id,c.side,c.side]
-    const units=sql('SELECT * FROM units'+filter+' ORDER BY name').all(...args)
-    for(const u of units)u.stock=JSON.parse(u.stock)
     const roster=sql('SELECT user,side FROM members'+filter).all(...args)
     const invites=c.side==='GM'?sql('SELECT axis,allies FROM campaigns WHERE id=?').get(c.id):null
-    return {user,campaigns,c,units,roster,invites}
+    return {user,campaigns,c,roster,invites,...inventory.read(c)}
   }
-  check(c && ['Axis','Allies'].includes(p.side) && (c.side==='GM'||p.side===c.side),'Access denied')
-  if(p.action==='save'){
-    check(Array.isArray(p.stock)&&p.stock.length===7&&p.stock.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=999999999),'Use whole quantities from 0 to 999999999')
-    const values=[label(p.name),JSON.stringify(p.stock),user,c.id,p.side]
-    if(!p.id){
-      sql('INSERT INTO units(name,stock,editor,cid,side,revision) VALUES(?,?,?,?,?,1)').run(...values)
-      return {user}
-    }
-    check(sql('UPDATE units SET name=?,stock=?,editor=?,revision=revision+1 WHERE cid=? AND side=? AND id=? AND revision=?').run(...values,p.id,p.revision).changes,'Record changed. Close and reopen to review the latest values.')
-  }else{
-    check(p.action==='remove'&&c.side==='GM','GM only')
-    check(sql('DELETE FROM units WHERE cid=? AND side=? AND id=? AND revision=?').run(c.id,p.side,p.id,p.revision).changes,'Record changed. Refresh and retry.')
-  }
+  check(c,'Access denied')
+  if(p.action==='history')return {user,events:inventory.history(c,p.side,p.before??Number.MAX_SAFE_INTEGER)}
+  inventory.write(c,user,p)
   return {user}
 }
 
@@ -108,7 +102,11 @@ createServer(async(req,res)=>{
   res.setHeader('Referrer-Policy','no-referrer')
   res.setHeader('X-Content-Type-Options','nosniff')
   res.setHeader('Cache-Control','no-store')
-  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+  if(req.url==='/logistics.mjs'&&req.method==='GET'){
+    res.setHeader('Content-Type','text/javascript; charset=utf-8')
+    return res.end(engine)
+  }
   if(req.url==='/'&&req.method==='GET'){
     res.setHeader('Content-Type','text/html; charset=utf-8')
     return res.end(html)

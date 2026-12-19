@@ -1,6 +1,26 @@
-# North Africa • Campaign Desk 0.1.2
+# North Africa • Campaign Desk 0.2.0
 
-Self-hosted multiplayer record keeper for tabletop campaigns. Enter your own formations and stock counts. No game materials or automatic rules adjudication are included.
+Self-hosted multiplayer campaign assistant with shared inventories, per-formation logistics plans and GM stage review. Enter your own formations, orders and rates. This release uses configurable calculations. It includes no published game data, maps or official game tables.
+
+## Upgrade from 0.1
+
+Stop the old server and back up campaign.sqlite before upgrading. Extract this version to a new folder, copy your save beside start.mjs and launch it. Startup adds the fields for stage 1, zero rates and empty workshops. Existing truck and tank counts remain ready for use. Keep the original backup if you need to go back to 0.1.
+
+## Run a supply stage
+
+1. **Edit** the formation's opening inventory. Trucks and tanks count ready vehicles. Enter vehicles already awaiting repair separately. For a depot, use a formation with zero personnel and vehicles.
+2. Choose **Plan**. Set distance and ammo for this stage. Set recurring rates for rations, cooking water, movement fuel, evaporation, breakdowns and repairs. Watch the preview as you type. Rates start at zero so the group can choose its own. Saving a plan leaves stock unchanged.
+3. Check the second line of each balance. If a formation is short, choose **Send** on another friendly formation and select the destination. Transfers of fuel, water, food and ammo take effect immediately, with no travel or haulage cost. Both revisions are checked before stock moves. Use distinct formation names to make destinations easy to identify.
+4. The GM chooses **Review stage**. Resolve shortages before applying. Both teams advance together. A stale review or an invalid formation stops the entire update. Successful resolution spends supplies, updates vehicle readiness, clears distance and ammo orders, and advances the stage counter. There is no automatic undo.
+5. Open **Activity** to check who changed a plan, moved stock or resolved a stage. Players only see their side. The GM can open each side separately. Players retain manual inventory editing for corrections.
+
+### Calculation example
+
+For 10 personnel using 5 L of water plus 1.5 L for cooking and 1.25 kg food per person, a stage consumes 65 L and 13 kg. Ten ready trucks at 0.25 L/km and two tanks at 1.5 L/km driving 20 km use 110 L. With 140 L in stock and 5% evaporation another 7 L is lost, leaving 23 L.
+
+- Water including cooking and food each round up to whole units. Ammo uses the ordered kilograms. Driving fuel and evaporation round up separately. Evaporation uses opening fuel after any transfers.
+- The same distance applies to every ready vehicle. Breakdown percentages apply to opening ready counts, rounded to the nearest whole vehicle by type, with halves rounded up. Each repair capacity returns at most that many vehicles from the opening workshop. New breakdowns wait until the next stage.
+- These are deterministic planning assumptions. The group handles convoy routing, combat and any exceptions manually.
 
 ## Host on Windows, Linux or macOS
 
@@ -51,6 +71,6 @@ From a terminal in this folder run `node server.mjs` or `node server.mjs --lan`.
 
 Run `node test.mjs` with port 8787 free. It uses a temporary database, starts and restarts the server, checks client syntax and exercises the multiplayer API.
 
-Optional browser test requires Python, Playwright and its Chromium installation. Start a separate disposable server with CAMPAIGN_DB set to :memory: and run `python smoke.py` in another terminal. This creates three accounts and tests concurrent editing.
+Optional browser test requires Python, Playwright and its Chromium installation. Start a separate disposable server with CAMPAIGN_DB set to :memory: and run `python smoke.py` in another terminal. This creates three accounts and tests concurrent editing, supply plans, shortages, transfers, history and GM stage resolution.
 
 On all three platforms run `node test.mjs --lan` to test LAN mode and `node test.mjs --mock-online` to repeat the API suite with a simulated tunnel, check origin and access key enforcement, and verify secure cookies. This does not contact Cloudflare.
