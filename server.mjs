@@ -1,4 +1,5 @@
 import {ledger} from './ledger.mjs'
+const mapFiles=new Map(['/terrain.mjs','/board.mjs'].map(path=>[path,readFileSync(new URL('.'+path,import.meta.url))]))
 const engine=readFileSync(new URL('./logistics.mjs',import.meta.url))
 import {openTunnel} from './online.mjs'
 import {createServer} from 'node:http'
@@ -103,9 +104,9 @@ createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff')
   res.setHeader('Cache-Control','no-store')
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
-  if(req.url==='/logistics.mjs'&&req.method==='GET'){
+  if((req.url==='/logistics.mjs'||mapFiles.has(req.url))&&req.method==='GET'){
     res.setHeader('Content-Type','text/javascript; charset=utf-8')
-    return res.end(engine)
+    return res.end(mapFiles.get(req.url)??engine)
   }
   if(req.url==='/'&&req.method==='GET'){
     res.setHeader('Content-Type','text/html; charset=utf-8')

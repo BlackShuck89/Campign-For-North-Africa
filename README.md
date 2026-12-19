@@ -1,10 +1,21 @@
-# North Africa • Campaign Desk 0.2.0
+# North Africa • Campaign Desk 0.3.0
 
 Self-hosted multiplayer campaign assistant with shared inventories, per-formation logistics plans and GM stage review. Enter your own formations, orders and rates. This release uses configurable calculations. It includes no published game data, maps or official game tables.
 
-## Upgrade from 0.1
+## Version 0.3 · Coastal sector
 
-Stop the old server and back up campaign.sqlite before upgrading. Extract this version to a new folder, copy your save beside start.mjs and launch it. Startup adds the fields for stage 1, zero rates and empty workshops. Existing truck and tank counts remain ready for use. Keep the original backup if you need to go back to 0.1.
+This original 24 × 10 schematic is a shared planning map. Each side sees its own formations and orders. The GM sees both sides. Changes sync on the existing three-second refresh. The map has no published game artwork, historical geography, combat, detection or enemy blocking rules.
+
+1. Add formations in the ledger. In **Formation** select a unit, click a land hex, then **Place unit**. Initial placement is immediate. Only the GM can correct a placed position. Multiple units may share a hex. Select the hex to see all their names.
+2. Click another land hex to preview the route. **Save move** replaces that formation’s distance order and locks it in **Supply plan**. **Cancel move** clears the destination and resets the distance to zero. Choose a new destination to replace an order.
+3. Each step is 10 km. The route minimizes the terrain points for hexes entered, excluding the starting hex. Road costs 1, desert and oasis 2, dunes 3 and ridge 5. Sea blocks travel. Terrain affects path choice. Fuel uses actual route distance and the configured consumption rates. No movement point ceiling is imposed.
+4. Select a recipient and choose a friendly **Supply source**. This saves a blue route from the source to the current position. **Send from source** opens the stock transfer with both endpoints selected. Links follow formations and disappear when their source is deleted. Transfers remain immediate and manual, without automatic freight costs.
+5. Check **Show all routes** to compare visible orders. White shows a preview, dashed red shows an order and dotted blue shows a supply link. Zoom with + and − and scroll the map to pan.
+6. The GM uses **Review stage**. Positions update together with inventory and repairs. A failed stage leaves all orders and positions intact. **Activity** includes map commands and resolved movements.
+
+## Upgrade from 0.1 or 0.2
+
+Stop the old host, back up campaign.sqlite and copy it beside start.mjs in the new folder before launch. Existing formations start off map. Existing plans, stocks, stages and memberships are preserved. Earlier 0.1 saves also gain zero default rates and empty workshops. Keep the original backup for downgrades.
 
 ## Run a supply stage
 

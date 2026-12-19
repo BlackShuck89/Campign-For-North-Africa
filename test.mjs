@@ -1,3 +1,4 @@
+import {tiles,route,land} from './terrain.mjs'
 import assert from 'node:assert/strict'
 import {spawn,spawnSync} from 'node:child_process'
 import {once} from 'node:events'
@@ -49,6 +50,14 @@ async function player(name,action='register'){
   return call
 }
 try{
+  assert.equal(route(48,0),null)
+  assert.deepEqual(route(48,50),{path:[48,49,50],cost:2,km:20})
+  for(const t of tiles.filter(t=>land(t.id))){
+    const r=route(48,t.id)
+    assert.equal(r.path.at(-1),t.id)
+    assert.ok(r.path.every(land))
+    assert.equal(r.cost,r.path.slice(1).reduce((n,i)=>n+tiles[i].cost,0))
+  }
   assert.ok(validate({...blank,food:0.001}))
   assert.ok(validate({...blank,km:-1}))
   assert.equal(validate({...blank,truck:0.29}),undefined)
@@ -155,6 +164,46 @@ try{
   assert.equal(events[0].kind,'stage')
   assert.deepEqual(events.find(e=>e.kind==='stage'&&e.detail.unit.id===first.id).detail.result.use,[117,65,13,3])
   assert.equal((await restoredGM('history',{side,before:events[0].id})).events[0].id,events[1].id)
+  const team2=await player('axis','login')
+  const enemy2=await player('allies','login')
+  const positions=async()=> (await team2('state')).units
+  const [unitA,unitB]=await positions()
+  assert.equal(unitA.position,null)
+  assert.ok((await enemy2('place',{...ref(unitA),hex:48})).error)
+  for(const hex of [0,-1,1.5,240,'48'])assert.ok((await team2('place',{...ref(unitA),hex})).error)
+  await team2('place',{...ref(unitA),hex:48})
+  await team2('place',{...ref(unitB),hex:50})
+  const [placed,source]=await positions()
+  assert.equal(placed.position,48)
+  assert.ok((await team2('place',{...ref(placed),hex:49})).error)
+  assert.ok((await team2('move',{...ref(placed),hex:0})).error)
+  const link={...ref(placed),source:source.id,sourceRevision:source.revision}
+  assert.ok((await team2('supply',{...link,source:enemyUnit.id})).error)
+  assert.equal((await team2('supply',link)).user,'axis')
+  const linked=(await positions())[0]
+  assert.equal(linked.source,source.id)
+  assert.equal((await team2('move',{...ref(linked),hex:49,km:0})).user,'axis')
+  assert.ok((await team2('move',{...ref(linked),hex:50})).error)
+  const moving=(await positions())[0]
+  assert.equal(moving.plan.km,10)
+  assert.ok((await team2('plan',{...ref(moving),plan:blank})).error)
+  assert.equal((await enemy2('state')).units.length,1)
+  assert.ok((await restoredGM('advance',{review:stageTwo.review})).error)
+  assert.ok((await restoredGM('advance',{review:(await restoredGM('state')).review})).error)
+  assert.deepEqual((await positions())[0],moving)
+  await team2('plan',{...ref(moving),plan:{...blank,km:10,truck:0.1}})
+  const other=(await enemy2('state')).units[0]
+  await enemy2('plan',{...ref(other),plan:blank})
+  const approved=(await restoredGM('state')).review
+  assert.equal((await restoredGM('advance',{review:approved})).user,'host')
+  const arrived=(await positions())[0]
+  assert.equal(arrived.position,49)
+  assert.equal(arrived.destination,null)
+  assert.equal(arrived.plan.km,0)
+  assert.equal(arrived.stock[1],moving.stock[1]-8)
+  assert.equal(arrived.source,source.id)
+  await restoredGM('remove',ref((await positions())[1]))
+  assert.equal((await positions())[0].source,null)
   await restoredGM('logout')
   assert.equal((await restoredGM('state')).user,null)
   console.log('Passed v0.1 migration, inventory, transfers, forecasts, rollback, stage, access, concurrency and restart checks')

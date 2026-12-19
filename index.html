@@ -61,8 +61,22 @@ button:disabled{opacity:.52;cursor:default}
 article{padding:15px 0;border-top:1px solid #dedbcc;overflow-wrap:anywhere}
 h3{margin:5px 0 10px}
 @media(max-width:880px){.split{grid-template-columns:1fr}section{padding:14px}#taskBody{padding:0 12px}}
+#mapPanel{padding:16px}
+#mapPanel label{flex:1;min-width:min(240px,100%)}
+#mapPanel select{margin-bottom:6px}
+#mapPanel p{margin:6px 0}
+#mapPanel .tools{align-items:center}
+#board{display:block;min-width:780px;width:100%;font-family:monospace;fill:#423523;background:#f4ead0}
+#board g[data-hex]{cursor:pointer}
+#board g[data-hex]:hover path{stroke:#fff;stroke-opacity:1;stroke-width:3}
+#overlay{pointer-events:none}
+#keyMap{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;margin:10px 0}
+#keyMap i{display:inline-block;width:12px;height:12px;margin-right:5px}
+#allLines{display:inline;width:auto;margin:0}
+#previewMove{font-weight:600;min-height:24px}
+#mapPanel .scroll{max-height:60vh}
 </style>
-<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.2.0</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
+<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.3.0</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
 <main>
 <section id="access" hidden>
 <small>Field headquarters</small><h1>Campaign desk</h1>
@@ -79,6 +93,19 @@ h3{margin:5px 0 10px}
 <details id="invite"><summary>Team invitation codes</summary><p>Share each reusable code privately with its own side.</p>
 <label>Axis<input readonly id="axis"></label><label>Allies<input readonly id="allies"></label></details>
 <section class="row" id="stageBar"><div><span id="stage"></span><span id="summary"></span></div><button id="review">Review stage</button></section>
+<section id="mapPanel">
+<div class="row"><h2>Coastal sector</h2><div class="tools"><label><input type="checkbox" id="allLines"> Show all routes</label>
+<button class="alt" id="zoomOut" aria-label="Zoom out">−</button><button class="alt" id="zoomIn" aria-label="Zoom in">+</button></div></div>
+<div class="row"><label>Formation<select id="whichUnit"></select></label><button id="rates" class="alt">Supply plan</button></div>
+<p id="routeInfo"></p>
+<div class="scroll"><svg id="board" viewBox="0 0 1086 400" text-anchor="middle" aria-label="Coastal sector hex map"><g id="terrain"></g><g id="overlay"></g></svg></div>
+<div id="keyMap"></div>
+<p class="muted">10 km per step · Lowest terrain cost · White preview · Red movement · Blue supply</p>
+<p aria-live="polite" id="previewMove"></p>
+<div class="tools"><button id="place">Place unit</button><button id="move">Save move</button><button id="cancelMove" class="alt">Cancel move</button></div>
+<p class="muted">Saving a move replaces the planned distance. The GM applies moves at stage resolution.</p>
+<div class="row"><label>Supply source<select id="source"></select></label><button id="sendFrom">Send from source</button></div>
+<p id="supplyInfo" class="muted"></p></section>
 <div id="ledger"></div>
 </div>
 <div id="notice" role="alert" hidden></div>
@@ -93,6 +120,8 @@ h3{margin:5px 0 10px}
 <div class="row"><span id="taskError" role="alert"></span><button id="apply">Apply</button></div>
 </form></dialog>
 <script type="module">
+import {initBoard} from './board.mjs'
+import {tiles} from './terrain.mjs'
 import {fields,forecast,validate,supplies,vehicles} from './logistics.mjs' 
 const $=id=>document.getElementById(id)
 const labels=['Personnel','Fuel (L)','Water (L)','Food (kg)','Ammo (kg)','Trucks','Tanks']
@@ -120,7 +149,9 @@ const fmt=n=>n.toLocaleString('en-US')
 const sum=(items,field,i)=>items.reduce((total,item)=>total+item[field][i],0)
 const cells=values=>values.map(v=>'<td class="'+(v<0?'short':'')+'">'+fmt(v)+'</td>').join('')
 const heads=names=>names.map(l=>'<th>'+l+'</th>').join('')
+const updateBoard=initBoard({run,api,planTask,transferTask})
 function renderDesk(){
+  updateBoard(state)
   const count=state.units.filter(u=>forecast(u).issues.length).length
   $('stage').textContent='Supply stage '+state.stage
   $('summary').textContent=!state.units.length?'Add a formation to start planning.':
@@ -157,7 +188,7 @@ function table(side){
 }
 function report(u){
   const r=forecast(u)
-  return `<div class="scroll"><table><thead><tr><th>Supply</th><th>On hand</th><th>Use</th><th>After</th></tr></thead>
+  return `${u.destination!=null?'<p>Move '+tiles[u.position].label+' → '+tiles[u.destination].label+' · '+u.plan.km+' km</p>':''}<div class="scroll"><table><thead><tr><th>Supply</th><th>On hand</th><th>Use</th><th>After</th></tr></thead>
   <tbody>${supplies.map((s,i)=>'<tr><td>'+s+'</td>'+cells([u.stock[i+1],r.use[i],r.after[i+1]])+'</tr>').join('')}</tbody></table></div>
   <p class="muted">Fuel includes ${fmt(r.driving)} L for movement and ${fmt(r.evaporation)} L lost to evaporation.</p>
   <div class="scroll"><table><thead><tr><th>Fleet</th><th>Breakdowns</th><th>Repaired</th><th>Ready</th><th>In shop</th></tr></thead>
@@ -194,6 +225,10 @@ function planTask(u){
     <div><small>Projected results · ${fmt(u.stock[0])} personnel</small><div id="projection" aria-live="polite"></div>
     <p class="muted">Distance applies to every ready vehicle. Cooking water is extra. Losses use opening stocks. Breakdowns enter the shop after repairs. Only distance and ammo reset each stage.</p>
     <p class="muted">Set your group's rates. Zero turns off a cost.</p></div></div>`,'Save plan',()=>api('plan',{...reference(u),plan:values()}))
+  if(u.destination!=null){
+    form.elements.namedItem('km').readOnly=true
+    form.elements.namedItem('km').insertAdjacentHTML('afterend','<small>Set by mapped move</small>')
+  }
   const preview=()=>{
     const plan=values()
     const error=validate(plan)
@@ -202,7 +237,7 @@ function planTask(u){
   $('taskBody').oninput=preview
   preview()
 }
-function transferTask(u){
+function transferTask(u,to){
   const targets=state.units.filter(v=>v.side===u.side&&v.id!==u.id)
   const amounts=()=>supplies.map((_,i)=>$('taskForm').elements.namedItem('amount'+i).valueAsNumber)
   const target=()=>targets[$('destination').selectedIndex]
@@ -211,6 +246,7 @@ function transferTask(u){
     <div class="pair">${supplies.map((s,i)=>numberField('amount'+i,s,u.stock[i+1],0,false)).join('')}</div>
     <div id="balances"></div><p>Transfers move stock immediately. Both plans will use the new balances.</p>`,
     'Transfer supplies',()=>api('transfer',{...reference(u),to:target().id,toRevision:target().revision,amounts:amounts()}))
+  if(to)$('destination').selectedIndex=targets.findIndex(v=>v.id===to)
   const preview=()=>{
     const values=amounts()
     $('balances').innerHTML='<div class="scroll"><table><thead><tr><th>After transfer</th>'+heads(supplies)+'</tr></thead><tbody>'+
@@ -232,7 +268,7 @@ function entry(e){
   const d=e.detail
   const list=(names,values)=>names.map((name,i)=>name+' '+fmt(values[i])).join(' · ')
   let title=d.name,body=''
-  if(e.kind==='stage'){
+  if(d.note){body=escapeText(d.note)}else if(e.kind==='stage'){
     title=d.unit.name
     body=report(d.unit)
   }else if(e.kind==='transfer'){

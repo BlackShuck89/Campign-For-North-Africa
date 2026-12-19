@@ -1,0 +1,132 @@
+import {tiles,types,land,route} from './terrain.mjs'
+import {forecast} from './logistics.mjs'
+
+const $=id=>document.getElementById(id)
+const hex=id=>tiles[id]?.label??'Off map'
+const coords=id=>tiles[id].cx+','+tiles[id].cy
+const ref=u=>({id:u.id,side:u.side,revision:u.revision})
+const info=r=>r.km+' km · '+r.cost+' terrain points'
+const line=(r,color,dash='')=>r?'<polyline fill="none" points="'+r.path.map(coords).join(' ')+'" stroke="'+color+'" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="'+dash+'"/>':''
+const background=tiles.map(t=>{
+  const {cx,cy,type,id,label,color}=t
+  const icon={Dunes:'∿',Ridge:'▲',Oasis:'✦',Sea:'≈',Road:'═'}[type]||''
+  return `<g data-hex="${id}" transform="translate(${cx} ${cy})"><title>${label} · ${type}</title>
+    <path d="M0 -25.4 L22 -12.7 V12.7 L0 25.4 -22 12.7 V-12.7Z" fill="${color}" stroke="#634522" stroke-opacity=".3"/>
+    <text y="-7" font-size="10">${label}</text><text y="12" font-size="17">${icon}</text></g>`
+}).join('')
+
+export function initBoard({run,api,planTask,transferTask}){
+  let state,selected,target=null,zoom=1
+  const choose=$('whichUnit'),source=$('source'),board=$('board')
+  const lookup=id=>state.units.find(u=>u.id===id)
+  $('keyMap').innerHTML=Object.entries(types).map(([name,[color,cost]])=>
+    '<span><i style="background:'+color+'"></i>'+name+' '+(cost||'×')+'</span>').join('')
+  function render(){
+    const u=lookup(selected)
+    const here=u?.position,placed=land(here)
+    const chosen=land(target),travel=route(here,target)
+    const depot=lookup(u?.source)
+    const supply=route(depot?.position,here)
+    const pending=route(here,u?.destination)
+    const groups=new Map()
+    for(const unit of state.units){
+      if(!land(unit.position))continue
+      if(!groups.has(unit.position))groups.set(unit.position,[])
+      groups.get(unit.position).push(unit)
+    }
+    let overlay=''
+    for(const v of state.units){
+      if(v!==u&&$('allLines').checked){
+        overlay+=line(route(v.position,v.destination),'#8a462d','5 5')
+        overlay+=line(route(lookup(v.source)?.position,v.position),'#246c78','2 8')
+      }
+    }
+    overlay+=line(supply,'#006377','3 7')+line(pending,'#a43213','8 6')+line(travel,'#fff9db')
+    for(const [id,stack] of groups){
+      const active=here===id
+      const v=active?u:stack[0]
+      const label=(v.side==='Allies'?'AL':'AX')+(stack.length>1?' +'+(stack.length-1):'')
+      overlay+='<g transform="translate('+coords(id)+')"><rect x="-20" y="-10" width="40" height="22" rx="3" stroke="'+(active?'#fff':'#352b20')+'" stroke-width="'+(active?3:1)+'" fill="'+(v.side==='Allies'?'#164f68':'#7d3524')+'"/><text y="5" fill="white" font-size="11" font-weight="bold">'+label+'</text></g>'
+    }
+    if(chosen)overlay+='<circle cx="'+tiles[target].cx+'" cy="'+tiles[target].cy+'" r="20" fill="none" stroke="#1e352c" stroke-width="3"/>'
+    $('overlay').innerHTML=overlay
+    $('move').disabled=!travel||!travel.km
+    $('place').disabled=!chosen||!u||(placed&&!state.invites)||target===here
+    $('place').textContent=placed?'Correct position':'Place unit'
+    $('place').hidden=placed&&!state.invites
+    $('cancelMove').hidden=!pending
+    $('rates').disabled=!u
+    $('sendFrom').disabled=!supply
+    source.disabled=!placed
+    $('routeInfo').textContent=!u?'Add a formation below to start.':
+      !placed?'Select a land hex, then place the formation.':
+      pending?'Ordered to '+hex(u.destination)+' · '+info(pending):'At '+hex(here)+' · Choose a destination to preview a move.'
+    $('supplyInfo').textContent=supply?'From '+depot.name+' · '+info(supply):'Link a placed friendly formation to trace its supply route.'
+    let note=chosen?hex(target)+' · '+tiles[target].type:''
+    if(chosen&&groups.has(target))note+=' · '+groups.get(target).map(v=>v.name).join(', ')
+    if(travel&&travel.km){
+      const result=forecast({...u,plan:{...u.plan,km:travel.km}})
+      note+=' · '+info(travel)+' · '+result.driving+' L driving fuel'
+      if(result.issues.length)note+=' · '+result.issues.join(', ')
+    }
+    $('previewMove').textContent=note
+  }
+  function select(id){
+    selected=id
+    target=null
+    const u=lookup(id)
+    source.replaceChildren(new Option('No supply link',''))
+    for(const v of state.units){
+      if(v.id!==id&&v.side===u?.side&&land(v.position))source.add(new Option(v.name+' · '+hex(v.position),v.id))
+    }
+    source.value=u?.source??''
+    render()
+  }
+  function command(action,data){
+    const u=lookup(selected)
+    if(!u)return
+    run(async()=>{
+      try{await api(action,{...ref(u),...data})}
+      finally{select(selected)}
+    })
+  }
+  choose.onchange=()=>select(Number(choose.value))
+  source.onchange=()=>{
+    const v=lookup(Number(source.value))
+    command('supply',{source:v?.id??null,sourceRevision:v?.revision})
+  }
+  $('rates').onclick=()=>planTask(lookup(selected))
+  $('sendFrom').onclick=()=>transferTask(lookup(lookup(selected).source),selected)
+  $('allLines').onchange=render
+  $('place').onclick=()=>{
+    if(land(lookup(selected).position)&&!confirm('Correct this position immediately and clear its mapped order?'))return
+    command('place',{hex:target})
+  }
+  $('move').onclick=()=>command('move',{hex:target})
+  $('cancelMove').onclick=()=>command('move',{hex:lookup(selected).position})
+  $('terrain').innerHTML=background
+  board.onclick=e=>{
+    const cell=e.target.closest('[data-hex]')
+    if(!cell)return
+    const id=Number(cell.dataset.hex)
+    target=land(id)?id:null
+    render()
+    if(target===null)$('previewMove').textContent=hex(id)+' · Sea is impassable.'
+  }
+  for(const sign of [-1,1])$(sign===1?'zoomIn':'zoomOut').onclick=()=>{
+    zoom=Math.min(2.5,Math.max(.75,zoom+sign*.25))
+    board.style.width=(100*zoom)+'%'
+    board.style.minWidth=(780*zoom)+'px'
+  }
+  return next=>{
+    const u=next.units.find(v=>v.id===selected)
+    const preserve=u&&state?.c.id===next.c.id&&lookup(selected)?.revision===u.revision
+    state=next
+    choose.replaceChildren()
+    for(const v of state.units)choose.add(new Option(v.side+' · '+v.name+' · '+hex(v.position),v.id))
+    if(u)choose.value=u.id
+    const previous=target
+    select(Number(choose.value))
+    if(preserve){target=previous;render()}
+  }
+}

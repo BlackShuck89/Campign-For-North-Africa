@@ -1,3 +1,4 @@
+import {land,route,tiles} from './terrain.mjs'
 import {createHash,randomInt} from 'node:crypto'
 import {blank,forecast,quantities,validate} from './logistics.mjs'
 
@@ -19,6 +20,9 @@ export function ledger(db){
   transaction(()=>{
     // Additive migration of existing v0.1 saves. No rows are rewritten.
     for(const [table,key,type] of [
+      ['units','position','INTEGER'],
+      ['units','destination','INTEGER'],
+      ['units','source','INTEGER'],
       ['units','plan',"TEXT NOT NULL DEFAULT '{}'"],
       ['units','workshop',"TEXT NOT NULL DEFAULT '[0,0]'"],
       ['campaigns','stage','INTEGER NOT NULL DEFAULT 1']
@@ -66,8 +70,8 @@ export function ledger(db){
         return unpack(row)
       }
       function update(u){
-        sql('UPDATE units SET name=?,stock=?,plan=?,workshop=?,editor=?,revision=revision+1 WHERE id=? AND cid=? AND side=?')
-          .run(u.name,JSON.stringify(u.stock),JSON.stringify(u.plan),JSON.stringify(u.workshop),user,u.id,c.id,u.side)
+        sql('UPDATE units SET position=?,destination=?,source=?,name=?,stock=?,plan=?,workshop=?,editor=?,revision=revision+1 WHERE id=? AND cid=? AND side=?')
+          .run(u.position,u.destination,u.source,u.name,JSON.stringify(u.stock),JSON.stringify(u.plan),JSON.stringify(u.workshop),user,u.id,c.id,u.side)
       }
       if(action==='advance'){
         check(c.side==='GM','GM only')
@@ -78,7 +82,7 @@ export function ledger(db){
           const result=forecast(u)
           check(!result.issues.length,u.name+' · '+result.issues.join(', '))
           log(u.side,'stage',{unit:u,result})
-          update({...u,stock:result.after,workshop:result.queued,plan:{...u.plan,km:0,ammo:0}})
+          update({...u,position:u.destination??u.position,destination:null,stock:result.after,workshop:result.queued,plan:{...u.plan,km:0,ammo:0}})
         }
         sql('UPDATE campaigns SET stage=stage+1 WHERE id=?').run(c.id)
         return
@@ -103,11 +107,42 @@ export function ledger(db){
         check(c.side==='GM','GM only')
         const u=find(p.id,p.revision)
         sql('DELETE FROM units WHERE id=?').run(u.id)
+        sql('UPDATE units SET source=NULL,revision=revision+1 WHERE cid=? AND side=? AND source=?').run(c.id,side,u.id)
         log(side,'delete',u)
+      }else if(['place','move','supply'].includes(action)){
+        const u=find(p.id,p.revision)
+        let note
+        if(action==='place'){
+          check(u.position===null||c.side==='GM','Only the GM may correct an existing position')
+          check(land(p.hex),'Choose a land hex')
+          u.position=p.hex
+          if(u.destination!==null)u.plan.km=0
+          u.destination=null
+          note='Placed at '+tiles[p.hex].label
+        }else if(action==='move'){
+          const travel=route(u.position,p.hex)
+          check(travel,'Choose a reachable land hex')
+          u.destination=p.hex===u.position?null:p.hex
+          u.plan.km=travel.km
+          note=travel.km?tiles[u.position].label+' → '+tiles[p.hex].label+' · '+travel.km+' km':'Movement cancelled'
+        }else{
+          if(p.source===null){
+            u.source=null
+            note='Supply link removed'
+          }else{
+            const src=find(p.source,p.sourceRevision)
+            check(src.id!==u.id&&route(src.position,u.position),'Choose a placed friendly source')
+            u.source=src.id
+            note='Supplied by '+src.name
+          }
+        }
+        update(u)
+        log(side,action,{name:u.name,note})
       }else if(action==='plan'){
         const u=find(p.id,p.revision)
         const error=validate(p.plan)
         check(!error,error)
+        check(u.destination===null||p.plan.km===u.plan.km,'Cancel the mapped move before editing distance')
         update({...u,plan:p.plan})
         log(side,'plan',{name:u.name,plan:p.plan})
       }else if(action==='transfer'){

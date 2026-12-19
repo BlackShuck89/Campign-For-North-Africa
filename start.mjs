@@ -11,7 +11,7 @@ const modes=new Map([['l','--local'],['t','--lan'],['o','--online']])
 let mode=process.argv[2]
 if(!mode){
   const prompt=createInterface({input:process.stdin,output:process.stdout})
-  console.log('North Africa • Campaign Desk 0.2.0')
+  console.log('North Africa • Campaign Desk 0.3.0')
   const answer=await prompt.question('[L] Local   [T] Trusted LAN   [O] Online via Cloudflare\nChoose L, T or O and press Enter: ')
   prompt.close()
   mode=modes.get(answer.trim().toLowerCase())
