@@ -1,3 +1,4 @@
+import {openTunnel} from './online.mjs'
 import {createServer} from 'node:http'
 import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
@@ -14,7 +15,15 @@ CREATE TABLE IF NOT EXISTS units(id INTEGER PRIMARY KEY,cid INTEGER,side TEXT,na
 `)
 const sql=q=>db.prepare(q)
 const token=()=>randomBytes(18).toString('hex')
+const online=process.argv.includes('--online')
+const access=online?token():null
+let origin=null
+const attempts=new Map()
 const sessions=new Map()
+setInterval(()=>{
+  attempts.clear()
+  for(const [id,s] of sessions)if(s.until<Date.now())sessions.delete(id)
+},60000).unref()
 const key=promisify(scrypt)
 function check(valid,message='Invalid request'){
   if(!valid) throw new Error(message,{cause:'input'})
@@ -27,6 +36,12 @@ async function handle(p,req,res){
   const sid=req.headers.cookie?.match(/(?:^|; *)session=([a-f0-9]+)/)?.[1]
   const session=sessions.get(sid)
   if(p.action==='register'||p.action==='login'){
+    if(online){
+      const ip=req.headers['cf-connecting-ip']||'unknown'
+      const count=(attempts.get(ip)||0)+1
+      attempts.set(ip,count)
+      check(count<=20,'Too many attempts. Wait a minute.')
+    }
     const name=label(p.name).toLowerCase()
     check(/^[a-z0-9_-]{2,32}$/.test(name),'Use 2–32 letters, numbers, underscores or hyphens')
     check(typeof p.password==='string' && p.password.length>=10 && p.password.length<=128,'Use 10–128 password characters')
@@ -39,7 +54,7 @@ async function handle(p,req,res){
     const id=token()
     sessions.delete(sid)
     sessions.set(id,{name,until:Date.now()+86400000})
-    res.setHeader('Set-Cookie','session='+id+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400')
+    res.setHeader('Set-Cookie','session='+id+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400'+(online?'; Secure':''))
     return {user:name}
   }
   if(p.action==='logout') sessions.delete(sid)
@@ -90,6 +105,8 @@ async function handle(p,req,res){
 }
 
 createServer(async(req,res)=>{
+  res.setHeader('Referrer-Policy','no-referrer')
+  res.setHeader('X-Content-Type-Options','nosniff')
   res.setHeader('Cache-Control','no-store')
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
   if(req.url==='/'&&req.method==='GET'){
@@ -99,6 +116,10 @@ createServer(async(req,res)=>{
   res.setHeader('Content-Type','application/json')
   try{
     check(req.url==='/api'&&req.method==='POST'&&req.headers['content-type']==='application/json')
+    if(online){
+      check(origin && req.headers.origin===origin && req.headers['x-desk-key']===access,
+        'Open the complete private session link from your host.')
+    }
     let body=''
     req.setEncoding('utf8')
     for await(const chunk of req){body+=chunk;check(body.length<=8192)}
@@ -107,4 +128,7 @@ createServer(async(req,res)=>{
     res.statusCode=400
     res.end(JSON.stringify({error:e.cause==='input'?e.message:'Request failed'}))
   }
-}).listen(8787,process.argv.includes('--lan')?'0.0.0.0':'127.0.0.1',()=>console.log('Open http://127.0.0.1:8787 • Ctrl+C to stop'))
+}).listen(8787,!online&&process.argv.includes('--lan')?'0.0.0.0':'127.0.0.1',()=>{
+  if(online)openTunnel(access,url=>{origin=url})
+  else console.log('Open http://127.0.0.1:8787 • Ctrl+C to stop')
+})
