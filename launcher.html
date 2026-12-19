@@ -48,7 +48,8 @@ function hint(){
 }
 $('mode').onchange=hint
 async function control(action){
-  if(busy)return
+  if(busy&&action==='state')return
+  if(busy){setTimeout(()=>control(action),150);return}
   busy=true
   if(action!=='state')$('error').textContent=''
   try{
@@ -76,7 +77,8 @@ async function control(action){
     $('stop').hidden=!data.active
     $('access').hidden=!data.url
     $('open').href=data.url
-    $('url').value=data.links[0]||data.url
+    const link=data.links[0]||data.url
+    if($('url').value!==link)$('url').value=link
     $('linkLabel').textContent=data.config.mode==='local'?'Local address':'Player link'
     $('addresses').textContent=data.links.length>1?'Other network addresses · '+data.links.slice(1).join(' · '):''
     $('update').textContent=data.update

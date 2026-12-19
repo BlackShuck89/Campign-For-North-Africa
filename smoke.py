@@ -162,6 +162,30 @@ with sync_playwright() as pw:
     gm.click('#import')
     expect(gm.locator('#title')).to_have_text('Field test (copy)')
     expect(gm.locator('#ledger')).to_contain_text('Recon')
+    # The host panel must run on a separate port and never be accessible to players.
+    import os, subprocess, re
+    host = subprocess.Popen(['node','start.mjs','--gui'],env={**os.environ,'DESK_NO_BROWSER':'1'},
+                            stdout=subprocess.PIPE,text=True)
+    try:
+        host.stdout.readline()
+        private = host.stdout.readline().strip()
+        assert re.fullmatch(r'http://127\.0\.0\.1:\d+/#\w+',private)
+        panel=browser.new_page()
+        panel.on('pageerror',lambda exc:errors.append(str(exc)))
+        panel.goto(private)
+        expect(panel.locator('#status')).to_have_text('Stopped')
+        panel.fill('#port','18790')
+        panel.click('#start')
+        expect(panel.locator('#status')).to_have_text('Running')
+        expect(panel.locator('#url')).to_have_value('http://127.0.0.1:18790')
+        with panel.expect_popup() as opened:
+            panel.click('#open')
+        expect(opened.value.locator('#auth')).to_be_visible()
+        panel.click('#stop')
+        expect(panel.locator('#status')).to_have_text('Stopped')
+    finally:
+        host.terminate()
+        host.wait(timeout=8)
     assert not errors, errors
     browser.close()
     print('Browser checks passed')
