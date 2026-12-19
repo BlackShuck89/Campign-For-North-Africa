@@ -548,7 +548,11 @@ async function run(fn){
   try{await fn();await refresh()}
   catch(e){if($('task').open)$('taskError').textContent=e.message
     else if($('modal').open)$('problem').textContent=e.message
-    else warn(e.message)}
+    else warn(e.message)
+    if(/changed|locked|reopen/i.test(e.message)){
+      try{await refresh()}catch{$('status').textContent='Offline • retrying'}
+    }
+  }
   finally{busy=false}
 }
 for(const id of ['auth','create','join']){

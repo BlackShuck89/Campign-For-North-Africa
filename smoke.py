@@ -134,6 +134,7 @@ with sync_playwright() as pw:
     expect(gm.locator('#overlay rect').first).to_be_visible()
     expect(axis.locator('#unitKeys')).to_contain_text('Airfield')
     expect(axis.locator('#ledger .track').first).to_be_visible()
+    expect(gm.locator('#ledger')).to_contain_text('No flight scheduled')
     gm.click('#mode')
     expect(gm.locator('#review')).to_be_disabled()
     axis.click('#ready')
