@@ -7,19 +7,17 @@ import {join} from 'node:path'
 import {Script} from 'node:vm'
 
 new Script(readFileSync('index.html','utf8').split('<script>')[1].split('</script>')[0])
-import {writeFileSync} from 'node:fs'
 const dir=mkdtempSync(join(tmpdir(),'desk-'))
 let server
 const online=process.argv.includes('--mock-online')
 let headers={}
-if(online){
-  assert.notEqual(process.platform,'win32','Mock tunnel requires a POSIX shell')
-  writeFileSync(join(dir,'cloudflared'),'#!/bin/sh\necho " | https://mock-session.trycloudflare.com | " >&2\nexec sleep 60\n',{mode:0o700})
-  process.env.PATH=dir+':'+process.env.PATH
-}
+const mode=online?'--online':process.argv.includes('--lan')?'--lan':'--local'
 async function start(){
-  server=spawn(process.execPath,['server.mjs',...(online?['--online']:[])],{env:{...process.env,CAMPAIGN_DB:join(dir,'db')},stdio:['ignore','pipe','inherit']})
+  const args=online?['--import','./mock-tunnel.mjs']:[]
+  server=spawn(process.execPath,[...args,'start.mjs',mode],{env:{...process.env,CAMPAIGN_DB:join(dir,'db')},stdio:['ignore','pipe','inherit']})
   const output=await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('Server stopped')})])
+  const page=await fetch('http://127.0.0.1:8787/')
+  assert.match(await page.text(),/Campaign desk/i)
   if(online){
     const [,origin,key]=String(output).match(/(https:\/\/[a-z0-9-]+\.trycloudflare\.com)\/#([a-f0-9]{36})/)
     headers={origin,'x-desk-key':key}
