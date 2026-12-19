@@ -33,7 +33,7 @@ h1,p{overflow-wrap:anywhere}
 #fields label{min-width:0}
 [hidden]{display:none!important}
 </style>
-<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.1</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
+<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.1.1</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
 <main>
 <section id="access" hidden>
 <small>Field headquarters</small><h1>Campaign desk</h1>
@@ -64,8 +64,14 @@ const escapeText=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll(
 $('fields').innerHTML=labels.map(l=>'<label>'+l+'<input type="number" required min="0" max="999999999"></label>').join('')
 const inputs=[...$('fields').querySelectorAll('input')]
 let cid=null,state={user:null},generation=0,draft,busy=false
+if(location.protocol!=='https:' && location.hostname.endsWith('.trycloudflare.com')){location.replace('https://'+location.host+location.pathname+location.hash);throw Error('HTTPS required')}
+if(/^#[a-f0-9]{36}$/.test(location.hash)){
+  sessionStorage.setItem('deskKey',location.hash.slice(1))
+  history.replaceState(null,'','/')
+}
+const key=sessionStorage.getItem('deskKey')||''
 async function api(action,data={}){
-  const response=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,cid,...data})})
+  const response=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Desk-Key':key},body:JSON.stringify({action,cid,...data})})
   const result=await response.json()
   if(result.error)throw Error(result.error)
   return result
