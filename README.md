@@ -1,6 +1,8 @@
 # North Africa • Campaign Desk 0.6.0
 
-Self-hosted multiplayer campaign assistant with shared inventories, per-formation logistics plans and GM stage review. Enter your own formations, orders and rates. This release uses configurable calculations. It includes no published game data, maps or official game tables.
+Self-hosted multiplayer campaign assistant with shared inventories, per-formation logistics plans and GM stage review. Enter your own formations, orders and rates. This release uses configurable calculations. The map and rules are original. No published game assets are included.
+
+![Map counters, supply symbols and route patterns](field-key.svg)
 
 ## Version 0.6 · Command and recovery
 
