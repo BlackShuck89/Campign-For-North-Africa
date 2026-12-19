@@ -1,3 +1,4 @@
+import {flight} from './air.mjs'
 // Quantities stay in the whole units used by Campaign Desk 0.1.
 // Rate inputs use at most two decimal places. Scale before multiplying.
 export const supplies=['Fuel (L)','Water (L)','Food (kg)','Ammo (kg)']
@@ -29,7 +30,9 @@ export function validate(plan){
 export function quantities(values,count){
   return Array.isArray(values)&&values.length===count&&values.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=limit)
 }
-export function forecast({stock,workshop,plan}){
+export function forecast(unit){
+  const {stock,workshop,plan}=unit
+  const sortie=flight(unit)
   const [people,fuel,,,,trucks,tanks]=stock
   const rate=key=>Math.round(plan[key]*100)
   // BigInt keeps even the largest permitted fleet-distance product exact.
@@ -38,7 +41,7 @@ export function forecast({stock,workshop,plan}){
   const evaporation=Math.ceil(fuel*rate('loss')/10000)
   const water=Math.ceil(people*(rate('water')+rate('cooking'))/100)
   const food=Math.ceil(people*rate('food')/100)
-  const use=[driving+evaporation,water,food,plan.ammo]
+  const use=[driving+evaporation+sortie.fuel,water,food,plan.ammo+sortie.ammo]
   const after=stock.slice()
   const issues=[]
   use.forEach((n,i)=>{

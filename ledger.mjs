@@ -1,3 +1,4 @@
+import {flight,resolveAir} from './air.mjs'
 import {weatherTypes,adjacent,readiness,battle} from './combat.mjs'
 import {land,route,tiles} from './terrain.mjs'
 import {createHash,randomInt} from 'node:crypto'
@@ -21,6 +22,7 @@ export function ledger(db){
   transaction(()=>{
     // Additive migration of existing v0.1 saves. No rows are rewritten.
     for(const [table,key,type] of [
+      ['units','air','TEXT'],
       ['units','morale','INTEGER NOT NULL DEFAULT 75'],
       ['units','fought','INTEGER NOT NULL DEFAULT 0'],
       ['units','arrival','TEXT'],
@@ -45,7 +47,7 @@ export function ledger(db){
     `)
   })
   function unpack(row){
-    return {...row,arrival:JSON.parse(row.arrival),stock:JSON.parse(row.stock),workshop:JSON.parse(row.workshop),plan:{...blank,...JSON.parse(row.plan)}}
+    return {...row,air:JSON.parse(row.air),arrival:JSON.parse(row.arrival),stock:JSON.parse(row.stock),workshop:JSON.parse(row.workshop),plan:{...blank,...JSON.parse(row.plan)}}
   }
   function read(c){
     const {stage,weather}=sql('SELECT stage,weather FROM campaigns WHERE id=?').get(c.id)
@@ -75,8 +77,8 @@ export function ledger(db){
         return unpack(row)
       }
       function update(u){
-        sql('UPDATE units SET morale=?,fought=?,arrival=?,position=?,destination=?,source=?,name=?,stock=?,plan=?,workshop=?,editor=?,revision=revision+1 WHERE id=? AND cid=? AND side=?')
-          .run(u.morale,u.fought,JSON.stringify(u.arrival),u.position,u.destination,u.source,u.name,JSON.stringify(u.stock),JSON.stringify(u.plan),JSON.stringify(u.workshop),user,u.id,c.id,u.side)
+        sql('UPDATE units SET air=?,morale=?,fought=?,arrival=?,position=?,destination=?,source=?,name=?,stock=?,plan=?,workshop=?,editor=?,revision=revision+1 WHERE id=? AND cid=? AND side=?')
+          .run(JSON.stringify(u.air),u.morale,u.fought,JSON.stringify(u.arrival),u.position,u.destination,u.source,u.name,JSON.stringify(u.stock),JSON.stringify(u.plan),JSON.stringify(u.workshop),user,u.id,c.id,u.side)
       }
       if(['weather','combat','reinforce'].includes(action)){
         check(c.side==='GM','GM only')
@@ -124,23 +126,60 @@ export function ledger(db){
         const current=read(c)
         check(current.units.length,'Add at least one formation')
         check(p.review===current.review,'Stage or inventory changed. Reopen the review.')
+        check(weather!=='Sandstorm'||!current.units.some(u=>u.air?.order),'Cancel flights before advancing in a sandstorm')
+        const airResults=resolveAir(current.units,weather)
         for(const u of current.units){
+          const {air,damage,notes}=airResults.get(u.id)
+          if(notes.length)log(u.side,'air',{name:u.name,note:notes.join(' · ')})
           const result=forecast(u)
           check(!result.issues.length,u.name+' · '+result.issues.join(', '))
           log(u.side,'stage',{unit:u,result})
           const due=u.arrival?.due===stage+1
-          const stock=result.after.map((n,i)=>n+(due?u.arrival.stock[i]:0))
+          const stock=result.after.map((n,i)=>n-(i===0?damage:0)+(due?u.arrival.stock[i]:0))
           check(quantities(stock,7),u.name+' exceeds capacity after reinforcements')
           if(due)log(u.side,'arrival',{name:u.name,note:'Arrived for stage '+(stage+1),stock:u.arrival.stock})
           const morale=u.fought===stage?u.morale:Math.min(100,u.morale+5)
-          update({...u,morale,arrival:due?null:u.arrival,position:u.destination??u.position,destination:null,stock,workshop:result.queued,plan:{...u.plan,km:0,ammo:0}})
+          update({...u,air,morale,arrival:due?null:u.arrival,position:u.destination??u.position,destination:null,stock,workshop:result.queued,plan:{...u.plan,km:0,ammo:0}})
         }
         const nextWeather=weatherTypes[[0,0,0,1,1,2][randomInt(6)]]
         sql('UPDATE campaigns SET stage=stage+1,weather=? WHERE id=?').run(nextWeather,c.id)
         return
       }
       check(sides.includes(side)&&(side===c.side||c.side==='GM'),'Access denied')
-      if(action==='save'){
+      if(action==='airfield'||action==='sortie'){
+        const u=find(p.id,p.revision)
+        check(land(u.position)&&u.destination===null,'Place the formation and cancel movement first')
+        let note
+        if(action==='airfield'){
+          check(c.side==='GM','GM only')
+          check(!u.air?.order,'Cancel the flight first')
+          if(p.air===null){
+            u.air=null
+            note='Airfield closed'
+          }else{
+            const {ready,service,capacity}=p.air||{}
+            check(quantities(ready,3)&&quantities(service,3)&&quantities([capacity],1)&&
+              ready.every((n,i)=>n+service[i]<=9999)&&capacity<=9999,'Use whole counts up to 9999 per type')
+            u.air={ready,service,capacity,order:null}
+            note='Aircraft inventory updated'
+          }
+        }else{
+          check(u.air,'Choose an airfield')
+          if(p.order===null){
+            u.air.order=null
+            note='Flight cancelled'
+          }else{
+            check(weather!=='Sandstorm','Sandstorm grounds all aircraft')
+            const {type,hex,count}=p.order||{}
+            u.air.order={type,hex,count}
+            const f=flight(u)
+            check(!f.error,f.error)
+            note=f.note
+          }
+        }
+        update(u)
+        log(side,action,{name:u.name,note})
+      }else if(action==='save'){
         check(quantities(p.stock,7),'Use whole quantities from 0 to 999999999')
         check(typeof p.name==='string'&&p.name.trim()&&p.name.length<=80,'Enter a name of 1–80 characters')
         const name=p.name.trim()
@@ -163,6 +202,7 @@ export function ledger(db){
         log(side,'delete',u)
       }else if(['place','move','supply'].includes(action)){
         const u=find(p.id,p.revision)
+        check(action==='supply'||!u.air,'Close the airfield before moving this formation')
         let note
         if(action==='place'){
           check(u.position===null||c.side==='GM','Only the GM may correct an existing position')

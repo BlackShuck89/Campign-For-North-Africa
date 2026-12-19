@@ -1,3 +1,4 @@
+import {flight} from './air.mjs'
 import {tiles,land} from './terrain.mjs'
 export const weatherTypes=['Clear','Haze','Sandstorm']
 export const penalties=[0,10,30]
@@ -10,13 +11,13 @@ export function readiness(u,stage,attack){
   if(!u.stock[0])return 'No personnel'
   if(u.fought===stage)return 'Already engaged'
   if(attack&&u.morale<25)return 'Morale below 25'
-  if(attack&&u.stock[4]<=u.plan.ammo)return 'No unreserved ammo'
+  if(attack&&u.stock[4]<=(u.plan.ammo+flight(u).ammo))return 'No unreserved ammo'
   return ''
 }
 export function profile(u,weather,attack){
   const [people,,,,ammo,,tanks]=u.stock
   const need=Math.ceil(people/100)+tanks
-  const cost=Math.max(0,Math.min(need,ammo-u.plan.ammo))
+  const cost=Math.max(0,Math.min(need,ammo-(u.plan.ammo+flight(u).ammo)))
   const cover=attack?0:({Ridge:30,Dunes:15,Oasis:10}[tiles[u.position].type]||0)
   const modifier=attack?-penalties[weatherTypes.indexOf(weather)]:cover
   const power=(people+40*tanks)*(.5+u.morale/200)*(.35+.65*cost/need)*(1+modifier/100)

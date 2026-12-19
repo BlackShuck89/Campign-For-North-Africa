@@ -1,3 +1,4 @@
+import {distance} from './air.mjs'
 import {tiles,types,land,route} from './terrain.mjs'
 import {forecast} from './logistics.mjs'
 
@@ -15,7 +16,7 @@ const background=tiles.map(t=>{
     <text y="-7" font-size="10">${label}</text><text y="12" font-size="17">${icon}</text></g>`
 }).join('')
 
-export function initBoard({run,api,planTask,transferTask}){
+export function initBoard({run,api,planTask,transferTask,flightTask}){
   let state,selected,target=null,zoom=1
   const choose=$('whichUnit'),source=$('source'),board=$('board')
   const lookup=id=>state.units.find(u=>u.id===id)
@@ -24,7 +25,7 @@ export function initBoard({run,api,planTask,transferTask}){
   function render(){
     const u=lookup(selected)
     const here=u?.position,placed=land(here)
-    const chosen=land(target),travel=route(here,target)
+    const chosen=land(target),travel=u?.air?null:route(here,target)
     const depot=lookup(u?.source)
     const supply=route(depot?.position,here)
     const pending=route(here,u?.destination)
@@ -42,28 +43,36 @@ export function initBoard({run,api,planTask,transferTask}){
       }
     }
     overlay+=line(supply,'#006377','3 7')+line(pending,'#a43213','8 6')+line(travel,'#fff9db')
+    for(const v of state.units){
+      if(v.air?.order&&(v===u||$('allLines').checked))
+        overlay+=line({path:[v.position,v.air.order.hex]},'#5c3480','9 4')
+    }
     for(const [id,stack] of groups){
       const active=here===id
       const v=active?u:stack[0]
-      const label=(v.side==='Allies'?'AL':'AX')+(stack.length>1?' +'+(stack.length-1):'')
+      const label=(stack.some(x=>x.air)?'✈':'')+(v.side==='Allies'?'AL':'AX')+(stack.length>1?' +'+(stack.length-1):'')
       overlay+='<g transform="translate('+coords(id)+')"><rect x="-20" y="-10" width="40" height="22" rx="3" stroke="'+(active?'#fff':'#352b20')+'" stroke-width="'+(active?3:1)+'" fill="'+(v.side==='Allies'?'#164f68':'#7d3524')+'"/><text y="5" fill="white" font-size="11" font-weight="bold">'+label+'</text></g>'
     }
     if(chosen)overlay+='<circle cx="'+tiles[target].cx+'" cy="'+tiles[target].cy+'" r="20" fill="none" stroke="#1e352c" stroke-width="3"/>'
     $('overlay').innerHTML=overlay
+    $('mapFlight').hidden=!u?.air
+    $('move').hidden=!!u?.air
     $('move').disabled=!travel||!travel.km
     $('place').disabled=!chosen||!u||(placed&&!state.invites)||target===here
     $('place').textContent=placed?'Correct position':'Place unit'
-    $('place').hidden=placed&&!state.invites
+    $('place').hidden=!!u?.air||(placed&&!state.invites)
     $('cancelMove').hidden=!pending
     $('rates').disabled=!u
     $('sendFrom').disabled=!supply
     source.disabled=!placed
     $('routeInfo').textContent=!u?'Add a formation below to start.':
       !placed?'Select a land hex, then place the formation.':
+      u.air?'Airfield '+hex(here)+' · Choose a target or open the flight plan.':
       pending?'Ordered to '+hex(u.destination)+' · '+info(pending):'At '+hex(here)+' · Choose a destination to preview a move.'
     $('supplyInfo').textContent=supply?'From '+depot.name+' · '+info(supply):'Link a placed friendly formation to trace its supply route.'
     let note=chosen?hex(target)+' · '+tiles[target].type:''
     if(chosen&&groups.has(target))note+=' · '+groups.get(target).map(v=>v.name).join(', ')
+    if(u?.air&&chosen)note+=' · '+distance(here,target)+' km by air'
     if(travel&&travel.km){
       const result=forecast({...u,plan:{...u.plan,km:travel.km}})
       note+=' · '+info(travel)+' · '+result.driving+' L driving fuel'
@@ -102,6 +111,7 @@ export function initBoard({run,api,planTask,transferTask}){
     if(land(lookup(selected).position)&&!confirm('Correct this position immediately and clear its mapped order?'))return
     command('place',{hex:target})
   }
+  $('mapFlight').onclick=()=>flightTask(lookup(selected),target)
   $('move').onclick=()=>command('move',{hex:target})
   $('cancelMove').onclick=()=>command('move',{hex:lookup(selected).position})
   $('terrain').innerHTML=background

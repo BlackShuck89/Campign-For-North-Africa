@@ -76,7 +76,7 @@ h3{margin:5px 0 10px}
 #previewMove{font-weight:600;min-height:24px}
 #mapPanel .scroll{max-height:60vh}
 </style>
-<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.4.0</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
+<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.5.0</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
 <main>
 <section id="access" hidden>
 <small>Field headquarters</small><h1>Campaign desk</h1>
@@ -103,9 +103,9 @@ h3{margin:5px 0 10px}
 <p id="routeInfo"></p>
 <div class="scroll"><svg id="board" viewBox="0 0 1086 400" text-anchor="middle" aria-label="Coastal sector hex map"><g id="terrain"></g><g id="overlay"></g></svg></div>
 <div id="keyMap"></div>
-<p class="muted">10 km per step · Lowest terrain cost · White preview · Red movement · Blue supply</p>
+<p class="muted">10 km per step · Lowest terrain cost · White preview · Red movement · Blue supply · Purple flight</p>
 <p aria-live="polite" id="previewMove"></p>
-<div class="tools"><button id="place">Place unit</button><button id="move">Save move</button><button id="cancelMove" class="alt">Cancel move</button></div>
+<div class="tools"><button id="place">Place unit</button><button id="mapFlight" hidden>Plan flight</button><button id="move">Save move</button><button id="cancelMove" class="alt">Cancel move</button></div>
 <p class="muted">Saving a move replaces the planned distance. The GM applies moves at stage resolution.</p>
 <div class="row"><label>Supply source<select id="source"></select></label><button id="sendFrom">Send from source</button></div>
 <p id="supplyInfo" class="muted"></p></section>
@@ -123,6 +123,7 @@ h3{margin:5px 0 10px}
 <div class="row"><span id="taskError" role="alert"></span><button id="apply">Apply</button></div>
 </form></dialog>
 <script type="module">
+import {aircraft,missions,flight} from './air.mjs'
 import {adjacent,profile,readiness,weatherTypes,penalties} from './combat.mjs'
 import {initBoard} from './board.mjs'
 import {tiles} from './terrain.mjs'
@@ -153,7 +154,7 @@ const fmt=n=>n.toLocaleString('en-US')
 const sum=(items,field,i)=>items.reduce((total,item)=>total+item[field][i],0)
 const cells=values=>values.map(v=>'<td class="'+(v<0?'short':'')+'">'+fmt(v)+'</td>').join('')
 const heads=names=>names.map(l=>'<th>'+l+'</th>').join('')
-const updateBoard=initBoard({run,api,planTask,transferTask})
+const updateBoard=initBoard({run,api,planTask,transferTask,flightTask})
 function renderDesk(){
   updateBoard(state)
   $('weather').textContent=conditions(state.weather)
@@ -161,11 +162,12 @@ function renderDesk(){
   const scope=JSON.stringify([state.c.id,state.user,state.stage])
   if($('results').dataset.scope!==scope)$('results').textContent=''
   $('results').dataset.scope=scope
+  const grounded=state.weather==='Sandstorm'&&state.units.some(u=>u.air?.order)
   const count=state.units.filter(u=>forecast(u).issues.length).length
   $('stage').textContent='Supply stage '+state.stage
   $('summary').textContent=!state.units.length?'Add a formation to start planning.':
-    count?count+' formations need attention':'All planned costs are covered'
-  $('summary').className=count?'short':''
+    grounded?'Sandstorm · Cancel scheduled flights':count?count+' formations need attention':'All planned costs are covered'
+  $('summary').className=count||grounded?'short':''
   $('review').hidden=!state.invites
   $('review').disabled=!state.units.length
   $('ledger').innerHTML=(state.invites?['Axis','Allies']:[state.c.side]).map(table).join('')
@@ -182,7 +184,10 @@ function table(side){
       <button class="alt" data-op="edit" data-id="${u.id}">Edit</button>
       <button class="alt" data-op="transfer" data-id="${u.id}" ${units.length<2?'disabled title="Add a second formation on this side"':''}>Send</button>
       ${state.invites?'<button class="alt" data-op="reinforce" data-id="'+u.id+'">Reinforce</button>':''}</div>
-      <div class="muted">${arrivalText(u)}</div>
+      <div class="tools">
+      ${state.invites&&u.position!=null&&u.destination==null&&!u.air?.order?'<button class="alt" data-op="airfield" data-id="'+u.id+'">'+(u.air?'Manage airfield':'Create airfield')+'</button>':''}
+      ${u.air?'<button data-op="sortie" data-id="'+u.id+'">Flight plan</button>':''}</div>
+      <div class="muted">${arrivalText(u)}${airSummary(u)}</div>
       <span class="muted">Edited by ${escapeText(u.editor)}</span></td>
       ${u.stock.map((v,j)=>`<td>${fmt(v)}<div class="${r.after[j]<0?'short':'projection'}">${fmt(r.after[j])}</div>
       ${j>4?'<span class="muted">Shop '+fmt(u.workshop[j-5])+' → '+fmt(r.queued[j-5])+'</span>':''}</td>`).join('')}</tr>
@@ -191,18 +196,72 @@ function table(side){
   return `<section data-side="${side}"><div class="row"><h2>${side} · ${units.length} formations</h2>
   <div class="tools"><button class="alt" data-op="history">Activity</button><button data-op="add">+ Add formation</button></div></div>
   <p>Team members · ${people.join(', ')||'No players yet'}</p>
-  ${units.length?`<p class="muted">On hand above · Projected balance below · Shop shows vehicles awaiting repair</p>
+  ${units.length?`<p class="muted">Balances include flight costs before air raids. See Activity for flight results. Shop shows vehicles awaiting repair.</p>
   <div class="scroll"><table><thead><tr><th>Formation</th>${heads(labels)}</tr></thead>
   <tbody>${rows}</tbody>
   <tfoot><tr><td>On hand</td>${cells(labels.map((_,i)=>sum(units,'stock',i)))}</tr>
   <tr><td>After stage</td>${cells(labels.map((_,i)=>sum(projections,'after',i)))}</tr></tfoot></table></div>`:
   '<p class="muted">Add a unit or a supply depot. Use zero personnel for an unstaffed depot.</p>'}</section>`
 }
+function airSummary(u){
+  if(!u.air)return ''
+  const fleet=aircraft.map((name,i)=>name+' '+u.air.ready[i]+' / '+u.air.service[i]).join(' · ')
+  return '<p><b>Airfield '+tiles[u.position].label+'</b> · Ready / service<br>'+fleet+
+    '<br>Repairs per type '+u.air.capacity+'<br>'+(flight(u).note||'No flight scheduled')+'</p>'
+}
+function airfield(u){
+  const counts=(key,label)=>'<h3>'+label+'</h3>'+aircraft.map((name,i)=>
+    numberField(key+i,name,9999,u.air?.[key][i]??0)).join('')
+  const read=key=>aircraft.map((_,i)=>$('taskForm').elements.namedItem(key+i).valueAsNumber)
+  openTask('Airfield · '+u.name,`
+    <p>Airfields stay in place. Set ready and service counts, up to 9,999 combined per aircraft type. Repairs apply before new service needs.</p>
+    <div class="pair"><div>${counts('ready','Ready')}</div><div>${counts('service','In service')}</div></div>
+    ${numberField('capacity','Repairs per type per stage',9999,u.air?.capacity??2)}
+    ${u.air?'<button type="button" class="alt" id="closeBase">Close airfield</button>':''}`,
+    'Save airfield',()=>api('airfield',{...reference(u),air:{ready:read('ready'),service:read('service'),
+      capacity:$('taskForm').elements.namedItem('capacity').valueAsNumber}}))
+  if(u.air)$('closeBase').onclick=()=>{
+    if(confirm('Remove this airfield and its entire aircraft inventory?'))run(async()=>{
+      await api('airfield',{...reference(u),air:null})
+      $('task').close()
+    })
+  }
+}
+function flightTask(u,target=null){
+  const old=u.air.order
+  const weather=state.weather
+  const order=()=>({type:Number($('mission').value),hex:Number($('objective').value),count:$('planes').valueAsNumber})
+  openTask('Flight plan · '+u.name,`
+    ${airSummary(u)}
+    <p>One flight per field. Saving replaces the previous order. Flights use current positions before ground movement. Fighters defend their selected hex.</p>
+    <div class="pair"><label>Mission<select id="mission"></select></label><label>Target hex<select id="objective"></select></label></div>
+    <label>Aircraft<input type="number" min="1" max="9999" id="planes" required value="${old?.count??1}"></label>
+    <div id="estimate" aria-live="polite"></div>
+    ${old?'<button type="button" id="scrub" class="alt">Cancel flight</button>':''}`,
+    'Save flight',()=>api('sortie',{...reference(u),order:order()}))
+  missions.forEach((name,i)=>$('mission').add(new Option(name+' · '+u.air.ready[i]+' ready',i)))
+  for(const t of tiles.filter(t=>t.cost))$('objective').add(new Option(t.label+' · '+t.type,t.id))
+  $('mission').value=old?.type??Math.max(0,u.air.ready.findIndex(n=>n>0))
+  $('objective').value=target??old?.hex??u.position
+  const preview=()=>{
+    const unit={...u,air:{...u.air,order:order()}}
+    const f=flight(unit)
+    const error=weather==='Sandstorm'?'Sandstorm · All aircraft grounded':f.error
+    $('apply').disabled=!!error
+    $('estimate').innerHTML=error?'<p class="short">'+error+'</p>':report(unit)
+  }
+  $('taskBody').oninput=preview
+  if(old)$('scrub').onclick=()=>run(async()=>{
+    await api('sortie',{...reference(u),order:null})
+    $('task').close()
+  })
+  preview()
+}
 function report(u){
   const r=forecast(u)
-  return `${u.destination!=null?'<p>Move '+tiles[u.position].label+' → '+tiles[u.destination].label+' · '+u.plan.km+' km</p>':''}<div class="scroll"><table><thead><tr><th>Supply</th><th>On hand</th><th>Use</th><th>After</th></tr></thead>
+  return `${airSummary(u)}${u.destination!=null?'<p>Move '+tiles[u.position].label+' → '+tiles[u.destination].label+' · '+u.plan.km+' km</p>':''}<div class="scroll"><table><thead><tr><th>Supply</th><th>On hand</th><th>Use</th><th>After</th></tr></thead>
   <tbody>${supplies.map((s,i)=>'<tr><td>'+s+'</td>'+cells([u.stock[i+1],r.use[i],r.after[i+1]])+'</tr>').join('')}</tbody></table></div>
-  <p class="muted">Fuel includes ${fmt(r.driving)} L for movement and ${fmt(r.evaporation)} L lost to evaporation.</p>
+  <p class="muted">Fuel includes ${fmt(flight(u).fuel)} L for aircraft, ${fmt(r.driving)} L for movement and ${fmt(r.evaporation)} L lost to evaporation.</p>
   <div class="scroll"><table><thead><tr><th>Fleet</th><th>Breakdowns</th><th>Repaired</th><th>Ready</th><th>In shop</th></tr></thead>
   <tbody>${vehicles.map((s,i)=>'<tr><td>'+s+'</td>'+cells([r.broken[i],r.fixed[i],r.after[i+5],r.queued[i]])+'</tr>').join('')}</tbody></table></div>
   ${r.issues.length?'<p class="short">'+r.issues.join(' · ')+'</p>':''}`
@@ -211,6 +270,7 @@ function openTask(title,body,action,save){
   $('taskTitle').textContent=title
   $('taskBody').innerHTML=body
   $('taskError').textContent=''
+  $('apply').disabled=false
   $('apply').hidden=!action
   $('apply').textContent=action||''
   $('taskForm').onsubmit=e=>{
@@ -236,7 +296,7 @@ $('weatherBtn').onclick=()=>{
   const {review,weather}=state
   openTask('Set current weather','<label>Conditions<select id="conditions">'+weatherTypes.map(w=>
     '<option value="'+w+'" '+(w===weather?'selected':'')+'>'+conditions(w)+'</option>').join('')+
-    '</select></label><p>Each new stage gets a fresh weather roll. Changes affect subsequent attacks only.</p>',
+    '</select></label><p>Each new stage gets a fresh weather roll. Sandstorms ground flights. Haze limits reconnaissance and bombing.</p>',
     'Set weather',()=>api('weather',{review,weather:$('conditions').value}))
 }
 function reinforce(u){
@@ -334,8 +394,9 @@ function transferTask(u,to){
 $('task').onclose=()=>{$('taskBody').oninput=null}
 $('review').onclick=()=>{
   const {review,units,stage}=state
-  const blocked=units.some(u=>forecast(u).issues.length)
-  const banner=blocked?'<p class="short">Resolve the highlighted shortages or capacity issues first.</p>':
+  const grounded=state.weather==='Sandstorm'&&units.some(u=>u.air?.order)
+  const blocked=grounded||units.some(u=>forecast(u).issues.length)
+  const banner=grounded?'<p class="short">Cancel all scheduled flights during a sandstorm.</p>':blocked?'<p class="short">Resolve the highlighted shortages or capacity issues first.</p>':
     '<p>This updates both teams immediately. Distance and ammo orders reset. Recurring rates carry forward. This cannot be undone.</p>'
   openTask('Review stage '+stage,banner+units.map(u=>'<article><h3>'+u.side+' · '+escapeText(u.name)+'</h3>'+arrivalText(u)+report(u)+'</article>').join(''),
     blocked?null:'Apply stage '+stage+' to both teams',()=>api('advance',{review}))
@@ -421,6 +482,8 @@ $('ledger').onclick=e=>{
   if(!op||busy)return
   const {side}=e.target.closest('section').dataset
   const u=state.units.find(x=>x.id===Number(id))
+  if(op==='airfield')return airfield(u)
+  if(op==='sortie')return flightTask(u)
   if(op==='reinforce')return reinforce(u)
   if(op==='plan')return planTask(u)
   if(op==='transfer')return transferTask(u)

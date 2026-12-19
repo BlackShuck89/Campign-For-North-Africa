@@ -1,12 +1,31 @@
-# North Africa • Campaign Desk 0.4.0
+# North Africa • Campaign Desk 0.5.0
 
 Self-hosted multiplayer campaign assistant with shared inventories, per-formation logistics plans and GM stage review. Enter your own formations, orders and rates. This release uses configurable calculations. It includes no published game data, maps or official game tables.
+
+## Version 0.5 · Air operations
+
+Back up campaign.sqlite with the server stopped and copy it beside start.mjs before launching. Existing formations keep their inventories and start without airfields. The following are original house rules.
+
+1. Place a depot or formation on land and cancel its movement order. The GM chooses **Create airfield** in its ledger row, enters aircraft counts and sets repair capacity per aircraft type. Close an airfield to remove its aircraft inventory before relocating the base.
+2. Select the base on the map, choose a land hex and use **Plan flight**, or use **Flight plan** in its row. Each side can schedule one flight per field per stage. A new order replaces the old one. Cancel a flight before changing the aircraft inventory.
+3. Check the forecast. Flights use the field's existing fuel and ammo. A shortfall blocks stage resolution until resolved. Ground combat leaves flight and supply ammunition reserved. Sandstorms ground all flights. Cancel existing orders or change conditions before advancing.
+4. The GM applies the stage. Missions use opening positions. Check each side's **Activity** for flight results, sightings, raids and maintenance. Orders clear on successful resolution. The forecast excludes incoming enemy damage.
+
+| Mission | Aircraft | Radius | L per km flown | Ammo per plane |
+|---|---|---:|---:|---:|
+| Reconnaissance | Scouts | 180 km | 1 | 0 kg |
+| Bombing | Bombers | 140 km | 3 | 100 kg |
+| Interception | Fighters | 100 km | 2 | 15 kg |
+
+Each plane consumes 20 L plus both legs of the straight-line trip. Fighters patrol their assigned hex. Each fighter turns back one incoming aircraft there. Orders resolve in formation name and ID order. For each encounter, one incoming plane is lost per three engaged and one fighter per five. An intercepted flight still consumes supplies.
+
+One surviving scout reaching the target reports enemy formation names, personnel and ready tanks at that hex. Haze reveals only contact counts. Each bomber reaching the target causes up to two personnel casualties, or one in haze, allocated across enemy formations in order. Casualties apply before scheduled deliveries. A quarter of surviving dispatched planes, rounded up, enter service. Repairs return aircraft from the opening service queue only.
 
 ## Version 0.4 · Ground operations
 
 These are original tabletop house rules. Back up campaign.sqlite while the host is stopped, then copy it beside start.mjs in the new version. The automatic migration retains existing data and starts old formations at 75 morale, with clear skies and no scheduled deliveries.
 
-1. **Change weather** lets the GM set conditions. Each stage opens with an automatic roll after the initial clear stage. Clear has a 3 in 6 chance, haze 2 in 6 and sandstorm 1 in 6. Haze cuts attack strength by 10% and sandstorm by 30%. Weather only affects combat.
+1. **Change weather** lets the GM set conditions. Each stage opens with an automatic roll after the initial clear stage. Clear has a 3 in 6 chance, haze 2 in 6 and sandstorm 1 in 6. Haze cuts attack strength by 10% and sandstorm by 30%. Weather also affects air operations.
 2. **Ground combat** lets the GM pick an eligible attacker and defender in the same or neighboring hexes. Current positions count. Movement orders resolve later. Each staffed formation can participate once per stage. Attacking requires at least 25 morale and 1 kg of ammo beyond the supply plan. An unarmed defender can still fight.
 3. **Roll and resolve** immediately commits both sides. The GM sees both results. Each team sees its own report under **Activity**. Casualties and destroyed tanks leave inventory. Combat does not capture hexes or force retreats. Check supply forecasts again before advancing.
 4. **Reinforce** in a formation row lets the GM schedule, replace or cancel one delivery per formation. Enter the arrival stage and any combination of personnel, vehicles or supplies. On stage advance, movement and supply use resolve first, then due deliveries reach their recipients. These deliveries cannot cover earlier shortages. Inventory overflow blocks the whole advance. Deleting the recipient deletes its pending delivery.
