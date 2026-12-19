@@ -25,10 +25,10 @@ try{
 
 const db=new DatabaseSync(':memory:')
 db.exec(`
-CREATE TABLE campaigns(id INTEGER PRIMARY KEY);
+CREATE TABLE campaigns(id INTEGER PRIMARY KEY,axis TEXT,allies TEXT);
 CREATE TABLE members(cid INTEGER,user TEXT,side TEXT);
 CREATE TABLE units(id INTEGER PRIMARY KEY,cid INTEGER,side TEXT,name TEXT,stock TEXT,revision INTEGER,editor TEXT);
-INSERT INTO campaigns VALUES(1),(2);
+INSERT INTO campaigns(id) VALUES(1),(2);
 INSERT INTO members VALUES(1,'secret-player','Axis');
 `)
 const env={DESK_DISCORD_1:'https://discord.com/api/webhooks/123456789/'+('x'.repeat(32))}

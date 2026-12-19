@@ -175,6 +175,34 @@ with sync_playwright() as pw:
     gm.click('#apply')
     expect(gm.locator('.fleet.Axis')).to_contain_text('Fuel 500')
     expect(gm.locator('#overlay .token')).to_have_count(4)
+    gm.click('#back')
+    gm.click('#practice')
+    gm.click('[data-site="60"]')
+    expect(gm.locator('#lesson')).to_contain_text('2 / 3')
+    gm.click('[data-site="104"]')
+    gm.click('#step')
+    expect(gm.locator('#lesson')).to_contain_text('Stage complete')
+    gm.click('#dismiss')
+    gm.click('#designer')
+    gm.fill('#dName','Field school')
+    gm.select_option('#tool',label='Objective')
+    gm.click('[data-site="155"]')
+    expect(gm.locator('#dHex')).to_have_value('155')
+    with gm.expect_download() as template:
+        gm.click('#saveDesign')
+    gm.fill('#dName','Temporary')
+    gm.set_input_files('#template',template.value.path())
+    expect(gm.locator('#dName')).to_have_value('Field school')
+    gm.click('#apply')
+    expect(gm.locator('#title')).to_have_text('Field school')
+    expect(gm.locator('#theater')).to_contain_text('L7')
+    gm.select_option('#whichUnit',label='Axis · Axis Column · H5')
+    gm.click('[data-hex="155"]')
+    expect(gm.locator('#move')).to_be_disabled()
+    if not gm.locator('#admission').is_visible():
+        gm.click('summary')
+    gm.click('#admission')
+    expect(gm.locator('#admission')).to_have_text('Allow joining')
     # The host panel must run on a separate port and never be accessible to players.
     import os, subprocess, re
     host = subprocess.Popen(['node','start.mjs','--gui'],env={**os.environ,'DESK_NO_BROWSER':'1'},
@@ -194,6 +222,8 @@ with sync_playwright() as pw:
         with panel.expect_popup() as opened:
             panel.click('#open')
         expect(opened.value.locator('#auth')).to_be_visible()
+        panel.click('#registration')
+        expect(panel.locator('#registration')).to_have_text('Allow new accounts')
         panel.click('#stop')
         expect(panel.locator('#status')).to_have_text('Stopped')
     finally:

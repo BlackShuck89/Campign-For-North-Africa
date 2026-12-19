@@ -1,14 +1,36 @@
-# North Africa • Campaign Desk 0.9.0
+# North Africa • Campaign Desk 1.0.0
 
 Self-hosted multiplayer campaign assistant with shared inventories, per-formation logistics plans and GM stage review. Enter your own formations, orders and rates. This release uses configurable calculations. The map and rules are original. No published game assets are included.
 
 ![Map counters, supply symbols and route patterns](field-key.svg)
 
-## Version 0.9 · Mediterranean supply and objectives
-
 ![Coastal crossing example with two convoys, a supply line, movement and a scout report](sector.png)
 
-Stop the old server and back up campaign.sqlite. Copy it beside start.mjs in your new folder. Existing saves and older portable exports start in Open play. New exports and checkpoints also preserve orders, queued cargo, prisoner counts, reconnaissance and scores.
+## Version 1.0 · First session
+
+1. Extract a [portable package](https://github.com/BlackShuck89/Campign-For-North-Africa/actions/workflows/platforms.yml) and launch Start.cmd on Windows or run `sh Start.sh` on Linux or `sh Start.command` on macOS. Start a local host, open Campaign Desk and create an account.
+2. Choose **Practice a turn** from the lobby. Inspect M3, choose the shorter move to I5 and resolve the sample turn. The exercise never writes to the server.
+3. Choose a preset under **Host a campaign**, or open **Scenario editor**. Place units or the flag by clicking the map. Choose a title, opening weather, victory target and movement budget. Edit starting inventories and morale and add or remove formations. Both sides need personnel. Save a JSON template to reuse it. Load it inside the editor. Use the lobby import only for exported campaigns already in progress.
+4. Open **Team invitation codes** to invite players. The GM can pause joining, replace a code or remove a player. Removal also replaces that team's code. Reopen locked orders first. The launcher can pause new accounts for the current server process. To start with registration paused set DESK_REGISTRATION=closed in .env after creating host accounts.
+5. Select a column, enable **Show reach** and inspect the green outlines. A red preview beyond reach needs a shorter destination. Save orders and use **Review stage** to advance. Each new preset allows six terrain points per move. Editor scenarios allow 5–99. Open play, legacy campaigns and the simple custom objective retain unrestricted travel.
+
+### Opening balance
+
+| Preset | Objective | Distance from either start | Terrain cost | Earliest arrival |
+|---|---|---:|---:|---:|
+| Coastal crossing | M3 | 60 km | 8 | Stage 2 resolution |
+| Oasis watch | L7 | 40 km | 9 | Stage 2 resolution |
+
+Staffed formations in new presets and editor scenarios start at 3 L of water and 1 kg of food per person per stage, 0.35 L/km per truck and 2 L/km per tank. The GM and logistics players can change these assumptions. At full initial strength a 200-person column has four complete stages of water. Plan resupply early.
+
+Automated checks compare the two sides' route lengths, terrain costs, opening consumption and combat dice combinations. These checks do not establish long-term competitive balance. The 24 × 10 map remains an original schematic with a traced shoreline, sector labels, highlighted road and terrain detail.
+
+### Upgrading
+
+Stop your previous host and back up campaign.sqlite before copying the database and private settings to the new folder. Existing campaigns keep their positions, supply rates and movement rules. New presets use the updated starting positions. For source installs, use Node.js 24.
+
+
+## Mediterranean supply and objectives
 
 ### Start a scenario
 
@@ -145,7 +167,7 @@ This original 24 × 10 schematic is a shared planning map. Each side sees its ow
 
 1. Add formations in the ledger. In **Formation** select a unit, click a land hex, then **Place unit**. Initial placement is immediate. Only the GM can correct a placed position. Multiple units may share a hex. Select the hex to see all their names.
 2. Click another land hex to preview the route. **Save move** replaces that formation’s distance order and locks it in **Supply plan**. **Cancel move** clears the destination and resets the distance to zero. Choose a new destination to replace an order.
-3. Each step is 10 km. The route minimizes the terrain points for hexes entered, excluding the starting hex. Road costs 1, desert and oasis 2, dunes 3 and ridge 5. Sea blocks travel. Terrain affects path choice. Fuel uses actual route distance and the configured consumption rates. No movement point ceiling is imposed.
+3. Each step is 10 km. The route minimizes the terrain points for hexes entered, excluding the starting hex. Road costs 1, desert and oasis 2, dunes 3 and ridge 5. Sea blocks travel. Terrain affects path choice. Fuel uses actual route distance and the configured consumption rates. The scenario sets the movement limit.
 4. Select a recipient and choose a friendly **Supply source**. This saves a blue route from the source to the current position. **Send from source** opens the stock transfer with both endpoints selected. Links follow formations and disappear when their source is deleted. Transfers remain immediate and manual, without automatic freight costs.
 5. Check **Show all routes** to compare visible orders. White shows a preview, dashed red shows an order and dotted blue shows a supply link. Zoom with + and − and scroll the map to pan.
 6. The GM uses **Review stage**. Positions update together with inventory and repairs. A failed stage leaves all orders and positions intact. **Activity** includes map commands and resolved movements.
@@ -157,7 +179,7 @@ Stop the old host, back up campaign.sqlite and copy it beside start.mjs in the n
 ## Run a supply stage
 
 1. **Edit** the formation's opening inventory. Trucks and tanks count ready vehicles. Enter vehicles already awaiting repair separately. For a depot, use a formation with zero personnel and vehicles.
-2. Choose **Plan**. Set distance and ammo for this stage. Set recurring rates for rations, cooking water, movement fuel, evaporation, breakdowns and repairs. Watch the preview as you type. Rates start at zero so the group can choose its own. Saving a plan leaves stock unchanged.
+2. Choose **Plan**. Set distance and ammo for this stage. Set recurring rates for rations, cooking water, movement fuel, evaporation, breakdowns and repairs. Watch the preview as you type. New manual formations start at zero rates. Saving a plan leaves stock unchanged.
 3. Check the second line of each balance. If a formation is short, choose **Send** on another friendly formation and select the destination. Transfers of fuel, water, food and ammo take effect immediately, with no travel or haulage cost. Both revisions are checked before stock moves. Use distinct formation names to make destinations easy to identify.
 4. The GM chooses **Review stage**. Resolve shortages before applying. Both teams advance together. A stale review or an invalid formation stops the entire update. Successful resolution spends supplies, updates vehicle readiness, clears distance and ammo orders, and advances the stage counter. There is no automatic undo.
 5. Open **Activity** to check who changed a plan, moved stock or resolved a stage. Players only see their side. The GM can open each side separately. Players retain manual inventory editing for corrections.

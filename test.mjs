@@ -1,3 +1,5 @@
+import {preset,scenarioFile} from './scenarios.mjs'
+import {battle} from './combat.mjs'
 import {tiles,route,land} from './terrain.mjs'
 import assert from 'node:assert/strict'
 import {spawn,spawnSync} from 'node:child_process'
@@ -403,6 +405,62 @@ try{
   assert.equal(drained.theater.score.Axis,1)
   await admin('restore',{point:settled.points[0].id})
   assert.deepEqual((await restoredGM('state')).theater,beforeFleet.theater)
+  const member=team2
+  const roster=await restoredGM('state')
+  assert.ok((await member('admission',{review:roster.review,closed:true})).error)
+  assert.ok((await member('rotate',{review:roster.review,side:'Axis'})).error)
+  assert.ok((await member('dismiss',{review:roster.review,member:'allies'})).error)
+  await admin('admission',{closed:true})
+  await admin('dismiss',{member:'axis'})
+  assert.equal((await member('state')).c,undefined)
+  const changed=(await restoredGM('state')).invites
+  assert.notEqual(changed.axis,roster.invites.axis)
+  assert.equal(changed.allies,roster.invites.allies)
+  assert.ok((await member('join',{code:changed.axis})).error)
+  await admin('admission',{closed:false})
+  assert.ok((await member('join',{code:roster.invites.axis})).error)
+  assert.equal((await member('join',{code:changed.axis})).cid,cid)
+  await admin('rotate',{side:'Allies'})
+  assert.notEqual((await restoredGM('state')).invites.allies,changed.allies)
+  const design=preset('coast')
+  design.weather='Haze'
+  design.units[1].name='Test mobile'
+  assert.ok((await restoredGM('design',{design:{...design,budget:1}})).error)
+  assert.ok((await restoredGM('design',{design:{...design,units:design.units.slice(0,2)}})).error)
+  cid=(await restoredGM('design',{design})).cid
+  const startMap=await restoredGM('state')
+  assert.equal(startMap.weather,'Haze')
+  assert.equal(startMap.theater.budget,6)
+  const mobile=startMap.units.find(u=>u.name==='Test mobile')
+  assert.match((await restoredGM('move',{...ref(mobile),hex:60})).error,/budget/)
+  assert.equal((await restoredGM('move',{...ref(mobile),hex:104})).user,'host')
+  await admin('advance')
+  const moved=(await restoredGM('state')).units.find(u=>u.name==='Test mobile')
+  assert.equal(moved.position,104)
+  assert.deepEqual(moved.stock,[200,2838,1900,1300,800,12,6])
+  for(const name of ['coast','oasis']){
+    const file=scenarioFile(preset(name),name)
+    const [a,b]=file.units.filter(u=>u.stock[0])
+    const opening=[a,b].map(u=>{
+      const {cost,km,path}=route(u.position,file.theater.hex)
+      assert.ok(cost>6&&path.some(stop=>route(u.position,stop).cost<=6&&route(stop,file.theater.hex).cost<=6))
+      const projected=forecast({...u,plan:{...u.plan,km}})
+      assert.deepEqual(projected.issues,[])
+      return {cost,km,use:projected.use}
+    })
+    assert.deepEqual(opening[0],opening[1])
+    for(const weather of ['Clear','Haze','Sandstorm']){
+      const results=[]
+      for(let i=1;i<=6;i++)for(let j=1;j<=6;j++){
+        const left={...a,position:60},right={...b,position:60}
+        const duel=battle(left,right,weather,[i,j])
+        assert.deepEqual(duel,battle(right,left,weather,[i,j]))
+        results.push(duel[0].note.startsWith('Won'))
+      }
+      if(weather==='Clear')assert.equal(results.filter(Boolean).length,15)
+      else assert.ok(results.filter(Boolean).length<15)
+    }
+  }
   await restoredGM('logout')
   assert.equal((await restoredGM('state')).user,null)
   console.log('Passed v0.1 migration, inventory, transfers, forecasts, rollback, stage, access, concurrency and restart checks')

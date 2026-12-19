@@ -25,6 +25,7 @@ export function ledger(db,notify=()=>{}){
     db.exec('CREATE TABLE IF NOT EXISTS checkpoints(id INTEGER PRIMARY KEY AUTOINCREMENT,cid INTEGER,stage INTEGER,weather TEXT,units TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP)')
     // Additive migration of existing v0.1 saves. No rows are rewritten.
     for(const [table,key,type] of [
+      ['campaigns','closed','INTEGER NOT NULL DEFAULT 0'],
       ['campaigns','theater','TEXT'],
       ['checkpoints','theater','TEXT'],
       ['members','role',"TEXT NOT NULL DEFAULT 'Commander'"],
@@ -69,7 +70,7 @@ export function ledger(db,notify=()=>{}){
     const theater=JSON.parse(sql('SELECT theater FROM campaigns WHERE id=?').get(c.id).theater)??setupScenario()
     if(c.side!=='GM')delete theater[c.side==='Axis'?'Allies':'Axis']
     const version=hash([c.id,stage,weather,theater,units,coordinated,locked,roster.map(m=>[m.user,m.role])])
-    const review=c.side==='GM'?hash([version,roster,points]):null
+    const review=c.side==='GM'?hash([version,roster,points,sql('SELECT axis,allies,closed FROM campaigns WHERE id=?').get(c.id)]):null
     return {stage,weather,theater,units,review,version,roster,coordinated,locked,points}
   }
   function history(c,side,before){
@@ -330,6 +331,8 @@ export function ledger(db,notify=()=>{}){
         }else if(action==='move'){
           const travel=route(u.position,p.hex)
           check(travel,'Choose a reachable land hex')
+          const budget=JSON.parse(sql('SELECT theater FROM campaigns WHERE id=?').get(c.id).theater)?.budget
+          check(!budget||travel.cost<=budget,'Move exceeds the stage terrain budget')
           u.destination=p.hex===u.position?null:p.hex
           u.plan.km=travel.km
           note=travel.km?tiles[u.position].label+' → '+tiles[p.hex].label+' · '+travel.km+' km':'Movement cancelled'

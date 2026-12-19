@@ -26,7 +26,7 @@ if(process.argv[2]==='--gui'){
   let mode=process.argv[2]
   if(!mode){
     const prompt=createInterface({input:process.stdin,output:process.stdout})
-    console.log('North Africa • Campaign Desk 0.9.0')
+    console.log('North Africa • Campaign Desk 1.0.0')
     const answer=await prompt.question('[L] Local   [T] Trusted LAN   [O] Online via Cloudflare\n[D] Dedicated HTTPS host\nChoose L, T, O or D and press Enter: ')
     prompt.close()
     mode=modes.get(answer.trim().toLowerCase())

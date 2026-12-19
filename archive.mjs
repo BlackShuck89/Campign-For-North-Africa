@@ -38,13 +38,15 @@ function validateUnit(u,stage){
   }
 }
 
-export function importCampaign(db,user,file){
+export function importCampaign(db,user,file,copy=true){
   check(file?.format===format&&nameOK(file.name)&&whole(file.stage,999999999)&&file.stage>0)
   check(weatherTypes.includes(file.weather)&&[0,1].includes(file.coordinated))
   check(Array.isArray(file.units)&&file.units.length<=5000&&Buffer.byteLength(JSON.stringify(file))<=maxBytes)
+  const theater=importTheater(file.theater)
   const ids=new Map()
   for(const u of file.units){
     validateUnit(u,file.stage)
+    if(theater.budget&&u.destination!==null)check(route(u.position,u.destination).cost<=theater.budget,'Movement exceeds scenario budget')
     check(!ids.has(u.id),'Duplicate formation')
     ids.set(u.id,{id:randomInt(1,2**47),unit:u})
   }
@@ -52,9 +54,9 @@ export function importCampaign(db,user,file){
   db.exec('BEGIN IMMEDIATE')
   try{
     const cid=db.prepare('INSERT INTO campaigns(name,axis,allies,stage,weather,coordinated) VALUES(?,?,?,?,?,?)')
-      .run(file.name.slice(0,73)+' (copy)',code(),code(),file.stage,file.weather,file.coordinated).lastInsertRowid
+      .run(copy?file.name.slice(0,73)+' (copy)':file.name,code(),code(),file.stage,file.weather,file.coordinated).lastInsertRowid
     db.prepare("INSERT INTO members(cid,user,side) VALUES(?,?,'GM')").run(cid,user)
-    db.prepare('UPDATE campaigns SET theater=? WHERE id=?').run(JSON.stringify(importTheater(file.theater)),cid)
+    db.prepare('UPDATE campaigns SET theater=? WHERE id=?').run(JSON.stringify(theater),cid)
     const add=db.prepare(`INSERT INTO units(id,cid,side,name,stock,revision,editor,position,destination,source,
       morale,fought,arrival,air,plan,workshop) VALUES(?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?)`)
     const json=JSON.stringify

@@ -24,6 +24,10 @@ export const orders=['Hold','Interdict',...cargo.flatMap(n=>[n,'Escort '+n])]
 export function importTheater(raw){
   if(raw===undefined)return setupScenario()
   const t=setupScenario(raw.key,raw.hex,raw.goal)
+  if(raw.budget!==undefined){
+    check(Number.isInteger(raw.budget)&&raw.budget>=5&&raw.budget<=99)
+    t.budget=raw.budget
+  }
   for(const s of sides){
     const f=raw[s]
     check(f&&orders.includes(f.order)&&quantities(f.queue,4)&&quantities([raw.score?.[s],raw.captives?.[s]],2))

@@ -19,7 +19,7 @@ function validate(value){
 if(existsSync(settings)){
   try{config=validate(JSON.parse(readFileSync(settings)))}catch{console.warn('Using default launcher settings.')}
 }
-let child,origin,url='',status='Stopped',update='Not checked',checking=false
+let stats=null,child,origin,url='',status='Stopped',update='Not checked',checking=false
 const bundled=existsSync(process.platform==='win32'?'runtime/cloudflared.exe':'runtime/cloudflared')
 async function checkUpdate(){
   if(checking)return
@@ -50,11 +50,13 @@ function launch(){
     if(b.toString().includes('Cannot launch cloudflared'))issue='Install cloudflared or use the portable build.'
   })
   proc.on('message',data=>{
-    if(proc===child&&status==='Starting'){url=data.url;status='Running'}
+    if(proc===child&&data.stats){stats=data.stats;return}
+    if(proc===child&&status==='Starting'&&data.url){url=data.url;status='Running'}
   })
   proc.on('error',()=>{issue='Could not start host.'})
   proc.on('close',()=>{
     if(proc!==child)return
+    stats=null
     child=null
     url=''
     status=status==='Stopping'?'Stopped':issue||'Host exited. Check the configuration or run the console launcher for diagnostics.'
@@ -73,7 +75,7 @@ function snapshot(){
   const links=[]
   if(config.mode==='lan'&&url)for(const group of Object.values(networkInterfaces()))
     for(const nic of group||[])if(nic.family==='IPv4'&&!nic.internal)links.push('http://'+nic.address+':'+config.port)
-  return {config,status,url,links,active:!!child,version,update,bundled,domain:process.env.DESK_DOMAIN||''}
+  return {stats,config,status,url,links,active:!!child,version,update,bundled,domain:process.env.DESK_DOMAIN||''}
 }
 const server=createServer(async(req,res)=>{
   res.setHeader('Cache-Control','no-store')
@@ -105,6 +107,9 @@ const server=createServer(async(req,res)=>{
       writeFileSync(settings,JSON.stringify(next))
       config=next
       if(p.action==='start')launch()
+    }else if(p.action==='registration'){
+      if(!child?.connected||typeof p.enabled!=='boolean')throw Error('Start the server first.')
+      child.send({registration:p.enabled})
     }else if(p.action==='stop')stop()
     else if(p.action==='update')checkUpdate()
     else if(p.action!=='state')throw Error('Unknown command')

@@ -106,8 +106,18 @@ section{box-shadow:0 3px 10px #3c311309}
 #board{background:#e9d3a9}
 #board g[data-hex]:hover>path{stroke:#fff;stroke-width:2}
 #overlay .token{filter:drop-shadow(0 2px 1px #35271055)}
+#draftMap{display:block;min-width:740px;width:100%;font-family:monospace;background:#efe4c8;fill:#423523}
+#draftMap [data-site]{cursor:pointer}
+#draftMap [data-site]:hover>path{stroke:white;stroke-width:2}
+.designFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:0 12px;margin-top:12px}
+.designFields label{min-width:0}
+#reach{width:auto;display:inline}
+#tip{min-height:3em}
+#distance{font-weight:bold}
+#adminTools{margin-top:12px}
+#adminTools select{width:auto;margin:0}
 </style>
-<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.9.0</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
+<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 1.0.0</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
 <main>
 <section id="access" hidden>
 <small>Field headquarters</small><h1>Campaign desk</h1>
@@ -115,7 +125,7 @@ section{box-shadow:0 3px 10px #3c311309}
 <label>Password<input type="password" name="password" required minlength="10" autocomplete="current-password" placeholder="At least 10 characters"></label>
 <div class="row"><button value="login">Sign in</button><button class="alt" value="register">Create account</button></div></form>
 </section>
-<div id="lobby" hidden><h1>Your campaigns</h1><div id="cards"></div>
+<div id="lobby" hidden><div class="row"><h1>Your campaigns</h1><div class="tools"><button class="alt" id="practice">Practice a turn</button><button id="designer">Scenario editor</button></div></div><div id="cards"></div>
 <div class="grid"><section><h2>Host a campaign</h2><form id="create"><label>Campaign name<input name="name" maxlength="80" required></label><label>Scenario<select id="scenario" name="scenario"><option value="open">Open play · Empty map</option><option value="coast">Coastal crossing · 3 points</option><option value="oasis">Oasis watch · 5 points</option><option value="custom">Custom objective</option></select></label>
 <fieldset id="custom" hidden disabled><label>Objective<select name="objective" id="objectiveHex"></select></label><label>Victory points<input name="goal" type="number" min="1" max="99" value="3" required></label></fieldset>
 <button>Create campaign</button></form></section>
@@ -126,7 +136,8 @@ section{box-shadow:0 3px 10px #3c311309}
 <div class="row"><button class="alt" id="back">← Campaigns</button><small id="status"></small></div>
 <div class="row"><h1 id="title"></h1><button class="alt" id="export" hidden>Export campaign</button></div>
 <details id="invite"><summary>Team invitation codes</summary><p>Share each reusable code privately with its own side.</p>
-<label>Axis<input readonly id="axis"></label><label>Allies<input readonly id="allies"></label></details>
+<label>Axis<input readonly id="axis"></label><label>Allies<input readonly id="allies"></label>
+<div id="adminTools" class="tools"><button id="admission"></button><button class="alt" id="rotateAxis">Replace Axis code</button><button class="alt" id="rotateAllies">Replace Allies code</button><button class="alt" id="removePlayer">Remove player</button></div></details>
 <section id="theater"></section>
 <section id="command"></section>
 <section class="row" id="stageBar"><div><span id="stage"></span><span id="summary"></span></div><button id="review">Review stage</button></section>
@@ -135,7 +146,8 @@ section{box-shadow:0 3px 10px #3c311309}
 <div id="results" style="white-space:pre-line;overflow-wrap:anywhere" role="status"></div></section>
 <section id="mapPanel">
 <div class="row"><h2>Coastal sector</h2><div class="tools"><label><input type="checkbox" id="allLines"> Show all routes</label>
-<button class="alt" id="zoomOut" aria-label="Zoom out">−</button><button class="alt" id="zoomIn" aria-label="Zoom in">+</button></div></div>
+<label id="reachBox"><input type="checkbox" id="reach" checked> Show reach</label>
+<button class="alt" id="zoomOut"  aria-label="Zoom out">−</button><button class="alt" id="zoomIn" aria-label="Zoom in">+</button></div></div>
 <div class="row"><label>Formation<select id="whichUnit"></select></label><button id="rates" class="alt">Supply plan</button></div>
 <p id="routeInfo"></p>
 <div class="scroll"><svg id="board" viewBox="0 0 1086 400" text-anchor="middle" aria-label="Coastal sector hex map"><g id="terrain"></g><g id="overlay"></g></svg></div>
@@ -165,6 +177,7 @@ section{box-shadow:0 3px 10px #3c311309}
 <div class="row"><span id="taskError" role="alert"></span><button id="apply">Apply</button></div>
 </form></dialog>
 <script type="module">
+import {studio} from './studio.mjs'
 import {icon,unitType,resources} from './symbols.mjs'
 import {duties,permitted} from './command.mjs'
 import {ports,sides,cargo,orders,winner} from './theater.mjs'
@@ -200,7 +213,25 @@ const sum=(items,field,i)=>items.reduce((total,item)=>total+item[field][i],0)
 const cells=values=>values.map(v=>'<td class="'+(v<0?'short':'')+'">'+fmt(v)+'</td>').join('')
 const heads=names=>names.map(l=>'<th>'+l+'</th>').join('')
 const updateBoard=initBoard({run,api,planTask,transferTask,flightTask})
+studio({openTask,labels,create:async design=>{cid=(await api('design',{design})).cid}})
+function adminTools(){
+  if(!state.invites)return
+  const {review,invites,locked,roster}=state
+  const players=roster.filter(m=>m.side!=='GM')
+  $('admission').textContent=invites.closed?'Allow joining':'Pause joining'
+  $('admission').onclick=()=>run(()=>api('admission',{review,closed:!invites.closed}))
+  for(const side of sides)$('rotate'+side).onclick=()=>{
+    if(confirm('Invalidate the old '+side+' code? Existing players keep access.'))run(()=>api('rotate',{side,review}))
+  }
+  $('removePlayer').disabled=!!locked||!players.length
+  $('removePlayer').onclick=()=>{
+    openTask('Remove player','<label>Campaign member<select id="depart"></select></label><p>Removing this member revokes campaign access and replaces their team code. Their account and activity remain.</p>',
+      'Remove and replace code',()=>api('dismiss',{review,member:$('depart').value}))
+    players.forEach(m=>$('depart').add(new Option(m.user+' · '+m.side,m.user)))
+  }
+}
 function commandPanel(){
+  adminTools()
   const {roster,coordinated,locked,points,invites,c,version,review}=state
   const active=roster.filter(m=>m.side!=='GM'&&m.role!=='Observer')
   const ready=active.filter(m=>m.ready).length
@@ -265,7 +296,7 @@ function renderTheater(){
   const {theater:t,invites,c,locked,version,stage}=state
   const teams=invites?sides:[c.side]
   const victory=winner(t)
-  const objective=t.goal?'Hold '+tiles[t.hex].label+' · First to '+t.goal+' points':'No scoring limit'
+  const objective=t.goal?'Hold '+tiles[t.hex].label+' · First to '+t.goal+' points'+(t.budget?' · '+t.budget+' terrain points per move':''):'No scoring limit'
   $('theater').innerHTML=`<div class="row"><div><small>Campaign objective</small><h2>${t.name}</h2>${objective}</div>
     <div class="score"><b>Axis ${t.score.Axis}</b> &nbsp; / &nbsp; <b>Allies ${t.score.Allies}</b>
     ${victory?'<p>Final result · '+victory+'</p>':''}</div>
@@ -614,7 +645,8 @@ async function refresh(){
   const ticket=++generation
   const next=await api('state')
   if(ticket!==generation)return
-  if(!next.user || next.user!==state.user){$('modal').close();$('task').close()}
+  if(cid&&!next.c&&next.user){cid=null;warn('Campaign unavailable. Check access with the GM.')}
+  if(!next.user || next.user!==state.user || (state.c&&!next.c)){$('modal').close();$('task').close()}
   $('access').hidden=!!next.user
   $('account').hidden=!next.user
   $('lobby').hidden=!next.user||!!next.c
@@ -625,6 +657,8 @@ async function refresh(){
   state=next
   if(!state.user){location.reload();return}
   if(!state.c){
+    $('ledger').replaceChildren()
+    $('overlay').replaceChildren()
     $('cards').innerHTML=state.campaigns.map(c=>'<button data-cid="'+c.id+'">'+escapeText(c.name)+' · '+c.side+' →</button>').join('')
     return
   }

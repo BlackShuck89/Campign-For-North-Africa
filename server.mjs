@@ -1,9 +1,10 @@
+import {preset,scenarioFile} from './scenarios.mjs'
 import {setupScenario} from './theater.mjs'
 import {exportCampaign,importCampaign} from './archive.mjs'
 import {notifications} from './discord.mjs'
 import {dedicatedConfig} from './hosting.mjs'
 import {ledger} from './ledger.mjs'
-const mapFiles=new Map(['/theater.mjs','/command.mjs','/symbols.mjs','/air.mjs','/combat.mjs','/terrain.mjs','/board.mjs'].map(path=>[path,readFileSync(new URL('.'+path,import.meta.url))]))
+const mapFiles=new Map(['/studio.mjs','/scenarios.mjs','/theater.mjs','/command.mjs','/symbols.mjs','/air.mjs','/combat.mjs','/terrain.mjs','/board.mjs'].map(path=>[path,readFileSync(new URL('.'+path,import.meta.url))]))
 const engine=readFileSync(new URL('./logistics.mjs',import.meta.url))
 import {openTunnel} from './online.mjs'
 import {createServer} from 'node:http'
@@ -34,6 +35,10 @@ const access=dedicated?.access??(online?token():null)
 let origin=dedicated?.origin??null
 const attempts=new Map()
 const sessions=new Map()
+let registration=process.env.DESK_REGISTRATION!=='closed'
+function hostStats(){
+  if(process.connected)process.send({stats:{registration,sessions:sessions.size,campaigns:sql('SELECT COUNT(*) AS n FROM campaigns').get().n}})
+}
 setInterval(()=>{
   attempts.clear()
   for(const [id,s] of sessions)if(s.until<Date.now())sessions.delete(id)
@@ -63,6 +68,7 @@ async function handle(p,req,res){
     const salt=record?.salt||token()
     const hash=await key(p.password,salt,64)
     if(p.action==='register'){
+      check(registration,'Registration paused by host. Existing players can sign in.')
       check(sql('INSERT OR IGNORE INTO users VALUES(?,?,?)').run(name,salt,hash).changes,'Name taken')
     }else check(record && timingSafeEqual(record.hash,hash),'Check username and password')
     const id=token()
@@ -78,7 +84,12 @@ async function handle(p,req,res){
   }
   const user=session.name
   if(p.action==='import')return {user,cid:importCampaign(db,user,p.archive)}
+  if(p.action==='design')return {user,cid:importCampaign(db,user,scenarioFile(p.design),false)}
   if(p.action==='create'){
+    if(['coast','oasis'].includes(p.scenario)){
+      const file=scenarioFile({...preset(p.scenario),name:label(p.name)},p.scenario)
+      return {user,cid:importCampaign(db,user,file,false)}
+    }
     db.exec('BEGIN')
     try{
       const cid=sql('INSERT INTO campaigns(name,axis,allies) VALUES(?,?,?)').run(label(p.name),token(),token()).lastInsertRowid
@@ -100,6 +111,7 @@ async function handle(p,req,res){
     const code=label(p.code)
     const c=sql('SELECT * FROM campaigns WHERE axis=? OR allies=?').get(code,code)
     check(c,'Unknown invitation')
+    check(!c.closed,'The GM has paused new players')
     check(!c.locked,'Join after the GM reopens orders')
     check(sql('INSERT OR IGNORE INTO members(cid,user,side) VALUES(?,?,?)').run(c.id,user,c.axis===code?'Axis':'Allies').changes,'Already a member')
     return {user,cid:c.id}
@@ -108,11 +120,34 @@ async function handle(p,req,res){
   const c=campaigns.find(x=>x.id===p.cid)
   if(p.action==='state'){
     if(!c)return {user,campaigns}
-    const invites=c.side==='GM'?sql('SELECT axis,allies FROM campaigns WHERE id=?').get(c.id):null
+    const invites=c.side==='GM'?sql('SELECT axis,allies,closed FROM campaigns WHERE id=?').get(c.id):null
     const discord=c.side==='GM'?alerts.status(c.id):undefined
     return {user,campaigns,c,invites,discord,...inventory.read(c)}
   }
   check(c,'Access denied')
+  if(['rotate','admission','dismiss'].includes(p.action)){
+    check(c.side==='GM','GM only')
+    const view=inventory.read(c)
+    check(view.review===p.review,'Roster changed. Review access again.')
+    db.exec('BEGIN IMMEDIATE')
+    try{
+      if(p.action==='admission'){
+        check(typeof p.closed==='boolean')
+        sql('UPDATE campaigns SET closed=? WHERE id=?').run(+p.closed,c.id)
+      }else{
+        const side=p.action==='rotate'?p.side:sql('SELECT side FROM members WHERE cid=? AND user=?').get(c.id,p.member)?.side
+        check(['Axis','Allies'].includes(side),'Select a team member')
+        if(p.action==='dismiss'){
+          check(!view.locked,'Reopen orders first')
+          sql('DELETE FROM members WHERE cid=? AND user=?').run(c.id,p.member)
+          sql('UPDATE members SET ready=0 WHERE cid=? AND side=?').run(c.id,side)
+        }
+        sql('UPDATE campaigns SET '+(side==='Axis'?'axis':'allies')+'=? WHERE id=?').run(token(),c.id)
+      }
+      db.exec('COMMIT')
+      return {user}
+    }catch(e){db.exec('ROLLBACK');throw e}
+  }
   if(p.action==='export'){
     check(c.side==='GM','GM only')
     return {archive:exportCampaign(c,inventory.read(c))}
@@ -153,7 +188,7 @@ createServer(async(req,res)=>{
         'Open the complete private session link from your host.')
     }
     const sid=req.headers.cookie?.match(/(?:^|; *)session=([a-f0-9]+)/)?.[1]
-    const limit=sessions.get(sid)?.until>Date.now()&&req.headers['x-desk-import']==='1'?8*1024*1024+1024:8192
+    const limit=sessions.get(sid)?.until>Date.now()&&req.headers['x-desk-import']==='1'?8*1024*1024+1024:65536
     let body=''
     req.setEncoding('utf8')
     for await(const chunk of req){body+=chunk;check(body.length<=limit,'Request too large')}
@@ -170,6 +205,10 @@ createServer(async(req,res)=>{
 
 })
 if(process.send){
-  process.on('message',message=>{if(message==='stop')process.exit(0)})
+  setInterval(hostStats,3000).unref()
+  process.on('message',message=>{
+    if(message==='stop')process.exit(0)
+    if(typeof message?.registration==='boolean'){registration=message.registration;hostStats()}
+  })
   process.once('disconnect',()=>process.exit(0))
 }
