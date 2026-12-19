@@ -94,7 +94,7 @@ svg[aria-hidden]{vertical-align:middle;flex-shrink:0}
 #ledger th svg{display:block;margin:0 0 4px auto}
 #weather svg{margin-right:6px;color:#9c521e}
 </style>
-<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.6.0</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
+<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.7.0</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
 <main>
 <section id="access" hidden>
 <small>Field headquarters</small><h1>Campaign desk</h1>
@@ -129,6 +129,11 @@ svg[aria-hidden]{vertical-align:middle;flex-shrink:0}
 <div class="row"><label>Supply source<select id="source"></select></label><button id="sendFrom">Send from source</button></div>
 <p id="supplyInfo" class="muted"></p></section>
 <div id="ledger"></div>
+<section id="alerts" hidden>
+<div class="row"><div><small>Discord notifications</small><h3 id="delivery"></h3></div>
+<button class="alt" id="toggleAlerts"></button></div>
+<p id="hookHint" class="muted"></p>
+</section>
 </div>
 <div id="notice" role="alert" hidden></div>
 </main>
@@ -155,7 +160,7 @@ const escapeText=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll(
 $('fields').innerHTML=[...labels,'Trucks in shop','Tanks in shop'].map(l=>'<label>'+l+'<input type="number" required min="0" max="999999999"></label>').join('')
 const inputs=[...$('fields').querySelectorAll('input')]
 let cid=null,state={user:null},generation=0,draft,busy=false
-if(location.protocol!=='https:' && location.hostname.endsWith('.trycloudflare.com')){location.replace('https://'+location.host+location.pathname+location.hash);throw Error('HTTPS required')}
+if(location.protocol!=='https:' && /^#[a-f0-9]{36}$/.test(location.hash)){location.replace('https://'+location.host+location.pathname+location.hash);throw Error('HTTPS required')}
 if(/^#[a-f0-9]{36}$/.test(location.hash)){
   sessionStorage.setItem('deskKey',location.hash.slice(1))
   history.replaceState(null,'','/')
@@ -234,6 +239,18 @@ function keys(){
 keys()
 function renderDesk(){
   commandPanel()
+  $('alerts').hidden=!state.invites
+  if(state.invites){
+    const available=state.discord!=='Not configured'
+    const enabled=available&&state.discord!=='Off'
+    $('delivery').textContent='Campaign #'+state.c.id+' · '+state.discord
+    $('toggleAlerts').hidden=!available
+    $('toggleAlerts').textContent=enabled?'Disable alerts':'Enable alerts'
+    $('toggleAlerts').onclick=()=>run(()=>api('alerts',{enabled:!enabled}))
+    $('hookHint').textContent=available?
+      'Sends campaign and stage numbers with readiness, lock, advance and restore updates. Disabling clears pending alerts.':
+      'Host setup: add DESK_DISCORD_'+state.c.id+' to the private .env file and restart the host. See the hosting guide.'
+  }
   for(const button of $('operations').querySelectorAll('button'))button.disabled=!!state.locked
   updateBoard(state)
   $('weather').innerHTML=icon(state.weather,30)+conditions(state.weather)

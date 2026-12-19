@@ -1,3 +1,5 @@
+import {existsSync} from 'node:fs'
+import {setup,dedicatedConfig} from './hosting.mjs'
 import {createInterface} from 'node:readline/promises'
 import {fileURLToPath} from 'node:url'
 
@@ -7,17 +9,27 @@ if(Number(process.versions.node.split('.')[0])<24){
   console.error('Please install Node.js 24 LTS or newer from https://nodejs.org/')
   process.exit(1)
 }
-const modes=new Map([['l','--local'],['t','--lan'],['o','--online']])
+if(process.argv[2]==='--setup'){
+  setup(process.argv[3])
+  process.exit(0)
+}
+if(existsSync('.env'))process.loadEnvFile('.env')
+if(process.argv[2]==='--link'){
+  const {origin,access}=dedicatedConfig(process.env)
+  console.log(origin+'/#'+access)
+  process.exit(0)
+}
+const modes=new Map([['l','--local'],['t','--lan'],['o','--online'],['d','--dedicated']])
 let mode=process.argv[2]
 if(!mode){
   const prompt=createInterface({input:process.stdin,output:process.stdout})
-  console.log('North Africa • Campaign Desk 0.6.0')
-  const answer=await prompt.question('[L] Local   [T] Trusted LAN   [O] Online via Cloudflare\nChoose L, T or O and press Enter: ')
+  console.log('North Africa • Campaign Desk 0.7.0')
+  const answer=await prompt.question('[L] Local   [T] Trusted LAN   [O] Online via Cloudflare\n[D] Dedicated HTTPS host\nChoose L, T, O or D and press Enter: ')
   prompt.close()
   mode=modes.get(answer.trim().toLowerCase())
 }
 if(![...modes.values()].includes(mode)||process.argv.length>3){
-  console.error('Use node start.mjs [--local | --lan | --online]')
+  console.error('Use node start.mjs [--local | --lan | --online | --dedicated]')
   process.exit(1)
 }
 process.argv[2]=mode

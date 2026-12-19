@@ -13,19 +13,26 @@ const syntax=spawnSync(process.execPath,['--input-type=module','--check'],{input
 assert.equal(syntax.status,0,String(syntax.stderr))
 const dir=mkdtempSync(join(tmpdir(),'desk-'))
 let server
-const online=process.argv.includes('--mock-online')
+const dedicated=process.argv.includes('--dedicated')
+const online=dedicated||process.argv.includes('--mock-online')
 let headers={}
-const mode=online?'--online':process.argv.includes('--lan')?'--lan':'--local'
+const mode=dedicated?'--dedicated':online?'--online':process.argv.includes('--lan')?'--lan':'--local'
 async function start(){
-  const args=online?['--import','./mock-tunnel.mjs']:[]
-  server=spawn(process.execPath,[...args,'start.mjs',mode],{env:{...process.env,CAMPAIGN_DB:join(dir,'db')},stdio:['ignore','pipe','inherit']})
+  const args=online&&!dedicated?['--import','./mock-tunnel.mjs']:[]
+  server=spawn(process.execPath,[...args,'start.mjs',mode],{env:{...process.env,DESK_DOMAIN:'desk.example.org',DESK_KEY:'a'.repeat(36),DESK_CONTAINER:'0',CAMPAIGN_DB:join(dir,'db')},stdio:['ignore','pipe','inherit']})
   const output=await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('Server stopped')})])
   const page=await fetch('http://127.0.0.1:8787/')
   assert.match(await page.text(),/Campaign desk/i)
   if(online){
-    const [,origin,key]=String(output).match(/(https:\/\/[a-z0-9-]+\.trycloudflare\.com)\/#([a-f0-9]{36})/)
+    const [,origin,key]=dedicated?['','https://desk.example.org','a'.repeat(36)]:String(output).match(/(https:\/\/[a-z0-9-]+\.trycloudflare\.com)\/#([a-f0-9]{36})/)
     headers={origin,'x-desk-key':key}
-    for(const bad of [{origin},{...headers,origin:'https://wrong.example'}]){
+    if(dedicated){
+      assert.ok(!String(output).includes(key))
+      const denied=await fetch('http://127.0.0.1:8787/api',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:'{}'})
+      assert.equal(denied.status,400)
+      headers['x-forwarded-proto']='https'
+    }
+    for(const bad of [{...headers,'x-desk-key':''},{...headers,origin:'https://wrong.example'}]){
       const r=await fetch('http://127.0.0.1:8787/api',{method:'POST',headers:{...bad,'Content-Type':'application/json'},body:'{}'})
       assert.match((await r.json()).error,/private session link/)
     }

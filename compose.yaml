@@ -1,0 +1,26 @@
+services:
+  desk:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - saves:/data
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      desk:
+        condition: service_healthy
+    environment:
+      DESK_DOMAIN: ${DESK_DOMAIN:?Run setup first}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy_config:/config
+volumes:
+  saves:
+  certificates:
+  caddy_config:

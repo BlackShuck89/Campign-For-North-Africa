@@ -1,3 +1,5 @@
+import {notifications} from './discord.mjs'
+import {dedicatedConfig} from './hosting.mjs'
 import {ledger} from './ledger.mjs'
 const mapFiles=new Map(['/command.mjs','/symbols.mjs','/air.mjs','/combat.mjs','/terrain.mjs','/board.mjs'].map(path=>[path,readFileSync(new URL('.'+path,import.meta.url))]))
 const engine=readFileSync(new URL('./logistics.mjs',import.meta.url))
@@ -16,12 +18,16 @@ CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY,name TEXT,axis TEXT 
 CREATE TABLE IF NOT EXISTS members(cid INTEGER,user TEXT,side TEXT,PRIMARY KEY(cid,user));
 CREATE TABLE IF NOT EXISTS units(id INTEGER PRIMARY KEY,cid INTEGER,side TEXT,name TEXT,stock TEXT,revision INTEGER,editor TEXT);
 `)
-const inventory=ledger(db)
+const alerts=notifications(db)
+const inventory=ledger(db,alerts.enqueue)
+if(alerts.configured)setInterval(()=>alerts.flush().catch(()=>console.error('Discord queue unavailable')),1500).unref()
 const sql=q=>db.prepare(q)
 const token=()=>randomBytes(18).toString('hex')
 const online=process.argv.includes('--online')
-const access=online?token():null
-let origin=null
+const dedicated=process.argv.includes('--dedicated')?dedicatedConfig(process.env):null
+const remote=online||!!dedicated
+const access=dedicated?.access??(online?token():null)
+let origin=dedicated?.origin??null
 const attempts=new Map()
 const sessions=new Map()
 setInterval(()=>{
@@ -40,8 +46,8 @@ async function handle(p,req,res){
   const sid=req.headers.cookie?.match(/(?:^|; *)session=([a-f0-9]+)/)?.[1]
   const session=sessions.get(sid)
   if(p.action==='register'||p.action==='login'){
-    if(online){
-      const ip=req.headers['cf-connecting-ip']||'unknown'
+    if(remote){
+      const ip=(dedicated?req.headers['x-forwarded-for']?.split(',').at(-1):req.headers['cf-connecting-ip'])||'unknown'
       const count=(attempts.get(ip)||0)+1
       attempts.set(ip,count)
       check(count<=20,'Too many attempts. Wait a minute.')
@@ -58,7 +64,7 @@ async function handle(p,req,res){
     const id=token()
     sessions.delete(sid)
     sessions.set(id,{name,until:Date.now()+86400000})
-    res.setHeader('Set-Cookie','session='+id+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400'+(online?'; Secure':''))
+    res.setHeader('Set-Cookie','session='+id+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400'+(remote?'; Secure':''))
     return {user:name}
   }
   if(p.action==='logout') sessions.delete(sid)
@@ -89,9 +95,16 @@ async function handle(p,req,res){
   if(p.action==='state'){
     if(!c)return {user,campaigns}
     const invites=c.side==='GM'?sql('SELECT axis,allies FROM campaigns WHERE id=?').get(c.id):null
-    return {user,campaigns,c,invites,...inventory.read(c)}
+    const discord=c.side==='GM'?alerts.status(c.id):undefined
+    return {user,campaigns,c,invites,discord,...inventory.read(c)}
   }
   check(c,'Access denied')
+  if(p.action==='alerts'){
+    check(c.side==='GM'&&typeof p.enabled==='boolean','GM only')
+    check(alerts.status(c.id)!=='Not configured','Configure a webhook on the host first.')
+    alerts.toggle(c.id,p.enabled)
+    return {user}
+  }
   if(p.action==='history')return {user,events:inventory.history(c,p.side,p.before??Number.MAX_SAFE_INTEGER)}
   return {user,...inventory.write(c,user,p)}
 }
@@ -101,6 +114,10 @@ createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff')
   res.setHeader('Cache-Control','no-store')
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+  if(req.url==='/healthz'&&req.method==='GET'){
+    sql('SELECT 1 FROM campaigns LIMIT 1').get()
+    return res.end('ok')
+  }
   if((req.url==='/logistics.mjs'||mapFiles.has(req.url))&&req.method==='GET'){
     res.setHeader('Content-Type','text/javascript; charset=utf-8')
     return res.end(mapFiles.get(req.url)??engine)
@@ -112,7 +129,8 @@ createServer(async(req,res)=>{
   res.setHeader('Content-Type','application/json')
   try{
     check(req.url==='/api'&&req.method==='POST'&&req.headers['content-type']==='application/json')
-    if(online){
+    if(remote){
+      if(dedicated)check(req.headers['x-forwarded-proto']==='https','HTTPS proxy required')
       check(origin && req.headers.origin===origin && req.headers['x-desk-key']===access,
         'Open the complete private session link from your host.')
     }
@@ -124,7 +142,8 @@ createServer(async(req,res)=>{
     res.statusCode=400
     res.end(JSON.stringify({error:e.cause==='input'?e.message:'Request failed'}))
   }
-}).listen(8787,!online&&process.argv.includes('--lan')?'0.0.0.0':'127.0.0.1',()=>{
+}).listen(8787,((!remote&&process.argv.includes('--lan'))||(dedicated&&process.env.DESK_CONTAINER==='1'))?'0.0.0.0':'127.0.0.1',()=>{
   if(online)openTunnel(access,url=>{origin=url})
+  else if(dedicated)console.log('Dedicated host ready for '+origin)
   else console.log('Open http://127.0.0.1:8787 • Ctrl+C to stop')
 })

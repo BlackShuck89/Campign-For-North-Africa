@@ -10,7 +10,7 @@ const stale='Record changed. Close and reopen to review the latest values.'
 function check(ok,message){
   if(!ok)throw new Error(message,{cause:'input'})
 }
-export function ledger(db){
+export function ledger(db,notify=()=>{}){
   const sql=q=>db.prepare(q)
   function transaction(fn){
     db.exec('BEGIN IMMEDIATE')
@@ -98,7 +98,10 @@ export function ledger(db){
         const view=read(c)
         check(view.coordinated&&!view.locked,'Orders are not open')
         check(p.version===view.version&&typeof p.ready==='boolean','Orders changed. Refresh and review first.')
+        const wasReady=view.roster.find(m=>m.user===user)?.ready
         sql('UPDATE members SET ready=? WHERE cid=? AND user=?').run(+p.ready,c.id,user)
+        if(p.ready&&!wasReady&&!sql("SELECT 1 FROM members WHERE cid=? AND side!='GM' AND role!='Observer' AND ready=0").get(c.id))
+          notify(c.id,'All active players ready')
         return
       }
       if(['mode','role','lock','restore'].includes(action)){
@@ -108,6 +111,7 @@ export function ledger(db){
         if(action==='lock'){
           check(view.coordinated&&typeof p.locked==='boolean','Enable coordinated orders first')
           check(!p.locked||view.roster.every(m=>m.side==='GM'||m.role==='Observer'||m.ready)||p.override===true,'Waiting for players')
+          if(view.locked!==Number(p.locked))notify(c.id,p.locked?'Orders locked':'Orders reopened')
           sql('UPDATE campaigns SET locked=? WHERE id=?').run(+p.locked,c.id)
           for(const team of sides)log(team,'orders',{name:'Command',note:p.locked?(p.override?'GM locked early':'Orders locked'):'Orders reopened'})
           return
@@ -130,6 +134,7 @@ export function ledger(db){
             sql('INSERT INTO units('+names.join(',')+') VALUES('+names.map(()=>'?').join(',')+')').run(...Object.values(row))
           }
           sql('UPDATE campaigns SET stage=?,weather=? WHERE id=?').run(point.stage,point.weather,c.id)
+          notify(c.id,'Checkpoint restored')
           for(const team of sides)log(team,'restore',{name:'Checkpoint',note:'Restored opening of stage '+point.stage+' resolution'})
         }
         sql('UPDATE members SET ready=0 WHERE cid=?').run(c.id)
@@ -216,6 +221,7 @@ export function ledger(db){
         }
         const nextWeather=weatherTypes[[0,0,0,1,1,2][randomInt(6)]]
         sql('UPDATE campaigns SET locked=0,stage=stage+1,weather=? WHERE id=?').run(nextWeather,c.id)
+        notify(c.id,'New stage open')
         return
       }
       check(sides.includes(side)&&(side===c.side||c.side==='GM'),'Access denied')

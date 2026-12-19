@@ -1,8 +1,41 @@
-# North Africa • Campaign Desk 0.6.0
+# North Africa • Campaign Desk 0.7.0
 
 Self-hosted multiplayer campaign assistant with shared inventories, per-formation logistics plans and GM stage review. Enter your own formations, orders and rates. This release uses configurable calculations. The map and rules are original. No published game assets are included.
 
 ![Map counters, supply symbols and route patterns](field-key.svg)
+
+## Version 0.7 · Stable online hosting and Discord
+
+For a one-night session use **O** as before. For a persistent address, use an always-on computer with a domain and the dedicated setup below. Players only need a browser. The host stores saves. Existing 0.6 saves upgrade on startup. Stop the old host and copy campaign.sqlite to a separate backup before changing versions.
+
+### Dedicated hosting with Docker Compose
+
+1. Install Node.js 24 and Docker with Compose on the host. Use Linux containers. Point a hostname such as desk.example.org at this host. Allow inbound TCP ports 80 and 443 to Caddy. Keep 8787 private. If behind a router, forward only 80 and 443. If your ISP blocks inbound traffic, use a VPS or the temporary tunnel.
+2. From a writable copy of the repository run `node start.mjs --setup desk.example.org` with your actual hostname. This creates a private .env file and refuses to overwrite it. Keep this file out of source control and shared ZIPs.
+3. Start with `docker compose up -d --build --wait`. Caddy manages HTTPS. The containers restart with Docker unless explicitly stopped. Keep Docker running and use the same project folder or Compose project name when upgrading.
+4. Run `node start.mjs --link` locally on the host. Copy the entire link including the # fragment privately. Open the link, register and create a campaign. Give each player the link and the correct team code. Anyone with the link can register. The browser removes the fragment after opening. Use the full link again in new tabs.
+5. Keep the link and .env private. To rotate access replace DESK_KEY in .env with a new 36-character lowercase hex value from `node -e "console.log(require('node:crypto').randomBytes(18).toString('hex'))"`, then run `docker compose up -d --force-recreate`. This does not remove existing memberships. Sessions end after 24 hours or a server restart, but the unrotated link stays valid.
+
+**Compose saves** live in the saves volume at /data/campaign.sqlite. They are separate from the desktop save. Do not use `docker compose down -v` on a live installation. To back up, use `docker compose stop desk`, `docker compose cp desk:/data/campaign.sqlite ./backup.sqlite` with a fresh filename, then `docker compose start desk`.
+
+To import a host save into a new, empty volume, run these commands in the repository before the first start. The last command refuses to replace an existing database.
+
+```sh
+docker compose build desk
+docker compose run --rm -v ./campaign.sqlite:/import.sqlite:ro desk node -e "const fs=require('node:fs'); fs.copyFileSync('/import.sqlite','/data/campaign.sqlite',fs.constants.COPYFILE_EXCL)"
+```
+
+### Dedicated hosting with an existing HTTPS proxy
+
+Use the same setup and link commands. Run `node start.mjs --dedicated` or choose **D**. This starts an HTTP listener on 127.0.0.1:8787. Configure a trusted HTTPS reverse proxy on the same machine for your exact DESK_DOMAIN. Forward the original Origin, set X-Forwarded-Proto to https and set X-Forwarded-For to the connecting address. Leave DESK_CONTAINER unset. Use your operating system's service manager for automatic restart. A named tunnel with a fixed HTTPS hostname can also provide the proxy. This mode uses the desktop campaign.sqlite path and supports CAMPAIGN_DB.
+
+### Optional Discord notifications
+
+1. As GM, find the campaign number in **Discord notifications** below the ledger. Create an incoming Discord webhook in the channel intended for that campaign.
+2. In the host's private .env beside start.mjs, add a line like `DESK_DISCORD_3=https://discord.com/api/webhooks/ID/TOKEN` with your campaign number and actual webhook URL. Use a separate setting for each campaign. For local or temporary modes create .env manually if needed.
+3. Restart the host or run `docker compose up -d --force-recreate desk` to reload settings. In the GM panel select **Enable alerts**. No test message is sent. Disable alerts there to clear pending deliveries. An in-flight message may still arrive.
+
+Alerts include only campaign and stage numbers and the event. They cover everyone ready, lock, reopen, advance and checkpoint restore. The server queues messages with campaign writes, suppresses mentions and retries transient failures up to four times. Delivery may repeat after an interrupted request. The GM panel shows delivery status. Webhook credentials stay on the server. Changing the URL requires enabling alerts again. Remove or rotate a compromised webhook in Discord.
 
 ## Version 0.6 · Command and recovery
 
