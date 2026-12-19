@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>North Africa • Campaign desk</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f1e6;color:#203831;font:16px/1.5 system-ui}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{background:#173c35;color:white;padding:16px 5%;border-bottom:4px solid #bf733c}
+main{width:min(1200px,92%);margin:5vh auto}
+small,summary{font:bold 12px monospace;letter-spacing:1px;text-transform:uppercase}
+h1,h2{font:normal 38px Georgia;margin:8px 0 20px}
+h2{font-size:26px}
+section,dialog,details{padding:24px;background:#fffdf6;border:1px solid #d6d2c2;border-radius:8px;margin-bottom:20px;color:inherit}
+dialog{margin:auto;width:min(520px,94%)}
+dialog::backdrop{background:#102922aa}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:16px}
+#access{max-width:470px;margin:9vh auto;border-top:6px solid #b45c2e;padding:36px}
+input,button{font:inherit;padding:10px 15px;border-radius:5px;border:1px solid #babcae}
+input{display:block;width:100%;margin:4px 0 14px;background:white;color:inherit}
+button,summary{cursor:pointer}
+button{background:#205347;color:white;border-color:transparent;font-weight:600}
+button:hover{filter:brightness(1.16)}
+.alt{background:#e6e8da;color:#214337}
+#remove,#notice{background:#963f21;color:white}
+#notice{position:fixed;bottom:14px;left:5%;padding:12px;max-width:90%;z-index:5}
+table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+td,th{padding:14px 9px;border-bottom:1px solid #dedbcc}
+th,tfoot{background:#eeecdf}
+td:first-child,th:first-child{text-align:left}
+#cards button{display:block;width:100%;text-align:left;margin-bottom:10px;overflow-wrap:anywhere}
+h1,p{overflow-wrap:anywhere}
+#fields{grid-template-columns:1fr 1fr;gap:0 12px}
+#fields label{min-width:0}
+[hidden]{display:none!important}
+</style>
+<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.1</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
+<main>
+<section id="access" hidden>
+<small>Field headquarters</small><h1>Campaign desk</h1>
+<form id="auth"><label>Username<input name="name" required autocomplete="username"></label>
+<label>Password<input type="password" name="password" required minlength="10" autocomplete="current-password" placeholder="At least 10 characters"></label>
+<div class="row"><button value="login">Sign in</button><button class="alt" value="register">Create account</button></div></form>
+</section>
+<div id="lobby" hidden><h1>Your campaigns</h1><div id="cards"></div>
+<div class="grid"><section><h2>Host a campaign</h2><form id="create"><label>Campaign name<input name="name" maxlength="80" required></label><button>Create campaign</button></form></section>
+<section><h2>Join a team</h2><form id="join"><label>Invitation code<input name="code" required></label><button>Join campaign</button></form></section></div></div>
+<div id="desk" hidden>
+<div class="row"><button class="alt" id="back">← Campaigns</button><small id="status"></small></div>
+<h1 id="title"></h1>
+<details id="invite"><summary>Team invitation codes</summary><p>Share each reusable code privately with its own side.</p>
+<label>Axis<input readonly id="axis"></label><label>Allies<input readonly id="allies"></label></details>
+<div id="ledger"></div>
+</div>
+<div id="notice" role="alert" hidden></div>
+</main>
+<dialog id="modal"><form id="edit"><div class="row"><h2 id="heading"></h2><button type="button" class="alt" id="close">Close</button></div>
+<label>Formation name<input required maxlength="80" id="unit"></label>
+<div id="fields" class="grid"></div><p id="problem" role="alert"></p>
+<div class="row"><button>Save formation</button><button type="button" id="remove">Delete</button></div></form></dialog>
+<script>
+const $=id=>document.getElementById(id)
+const labels=['Personnel','Fuel (L)','Water (L)','Food (kg)','Ammo (kg)','Trucks','Tanks']
+const escapeText=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+$('fields').innerHTML=labels.map(l=>'<label>'+l+'<input type="number" required min="0" max="999999999"></label>').join('')
+const inputs=[...$('fields').querySelectorAll('input')]
+let cid=null,state={user:null},generation=0,draft,busy=false
+async function api(action,data={}){
+  const response=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,cid,...data})})
+  const result=await response.json()
+  if(result.error)throw Error(result.error)
+  return result
+}
+function warn(message){
+  $('notice').hidden=!message
+  $('notice').textContent=message
+}
+function table(side){
+  const units=state.units.filter(u=>u.side===side)
+  const people=state.roster.filter(m=>m.side===side).map(m=>escapeText(m.user))
+  const cells=values=>values.map(v=>'<td>'+v.toLocaleString()+'</td>').join('')
+  return `<section><div class="row"><h2>${side} · ${units.length} formations</h2>
+  <button data-side="${side}">+ Add formation</button></div>
+  <p>Team members · ${people.join(', ')||'No players yet'}</p>
+  <div style="overflow:auto"><table><thead><tr><th>Formation</th>${labels.map(l=>'<th>'+l+'</th>').join('')}<th>Edited by</th><th></th></tr></thead>
+  <tbody>${units.map(u=>'<tr><td>'+escapeText(u.name)+'</td>'+cells(u.stock)+'<td>'+escapeText(u.editor)+'</td><td><button class="alt" data-side="'+side+'" data-id="'+u.id+'">Edit</button></td></tr>').join('')}</tbody>
+  <tfoot><tr><td>Total</td>${cells(labels.map((_,i)=>units.reduce((sum,u)=>sum+u.stock[i],0)))}<td colspan="2"></td></tr></tfoot></table></div></section>`
+}
+async function refresh(){
+  const ticket=++generation
+  const next=await api('state')
+  if(ticket!==generation)return
+  if(!next.user || next.user!==state.user)$('modal').close()
+  $('access').hidden=!!next.user
+  $('account').hidden=!next.user
+  $('lobby').hidden=!next.user||!!next.c
+  $('desk').hidden=!next.c
+  $('who').textContent=next.user||''
+  if(next.c)$('status').textContent=next.c.side+' • Synced '+new Date().toLocaleTimeString()
+  if(JSON.stringify(next)===JSON.stringify(state))return
+  state=next
+  if(!state.user){location.reload();return}
+  if(!state.c){
+    $('cards').innerHTML=state.campaigns.map(c=>'<button data-cid="'+c.id+'">'+escapeText(c.name)+' · '+c.side+' →</button>').join('')
+    return
+  }
+  $('title').textContent=state.c.name
+  $('invite').hidden=!state.invites
+  for(const id of ['axis','allies'])$(id).value=state.invites?.[id]||''
+  $('ledger').innerHTML=(state.invites?['Axis','Allies']:[state.c.side]).map(table).join('')
+}
+async function run(fn){
+  if(busy)return
+  busy=true
+  warn('')
+  try{await fn();await refresh()}
+  catch(e){if($('modal').open)$('problem').textContent=e.message
+    else warn(e.message)}
+  finally{busy=false}
+}
+for(const id of ['auth','create','join']){
+  $(id).onsubmit=e=>{
+    e.preventDefault()
+    run(async()=>{
+      const result=await api(id==='auth'?e.submitter.value:id,Object.fromEntries(new FormData($(id))))
+      cid=result.cid||null
+      $(id).reset()
+    })
+  }
+}
+$('logout').onclick=()=>run(async()=>{await api('logout');cid=null})
+$('cards').onclick=e=>run(()=>{cid=Number(e.target.dataset.cid)})
+$('back').onclick=()=>run(()=>{cid=null})
+$('ledger').onclick=e=>{
+  const {side,id}=e.target.dataset
+  if(!side)return
+  const u=state.units.find(x=>x.id===Number(id))
+  draft={side,id:u?.id,revision:u?.revision}
+  $('heading').textContent=side+' formation'
+  $('unit').value=u?.name||''
+  inputs.forEach((el,i)=>el.value=u?.stock[i]??0)
+  $('remove').hidden=!u||!state.invites
+  $('problem').textContent=''
+  $('modal').showModal()
+}
+$('close').onclick=()=>$('modal').close()
+function commit(action){
+  run(async()=>{
+    await api(action,{...draft,name:$('unit').value,stock:inputs.map(el=>el.valueAsNumber)})
+    $('modal').close()
+  })
+}
+$('edit').onsubmit=e=>{e.preventDefault();commit('save')}
+$('remove').onclick=()=>{if(confirm('Permanently delete this formation?'))commit('remove')}
+run(()=>{})
+setInterval(()=>{
+  if(!busy&&cid)refresh().catch(()=>{$('status').textContent='Offline • retrying'})
+},3000)
+</script></html>
