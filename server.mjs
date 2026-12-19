@@ -1,5 +1,5 @@
 import {ledger} from './ledger.mjs'
-const mapFiles=new Map(['/terrain.mjs','/board.mjs'].map(path=>[path,readFileSync(new URL('.'+path,import.meta.url))]))
+const mapFiles=new Map(['/combat.mjs','/terrain.mjs','/board.mjs'].map(path=>[path,readFileSync(new URL('.'+path,import.meta.url))]))
 const engine=readFileSync(new URL('./logistics.mjs',import.meta.url))
 import {openTunnel} from './online.mjs'
 import {createServer} from 'node:http'
@@ -95,8 +95,7 @@ async function handle(p,req,res){
   }
   check(c,'Access denied')
   if(p.action==='history')return {user,events:inventory.history(c,p.side,p.before??Number.MAX_SAFE_INTEGER)}
-  inventory.write(c,user,p)
-  return {user}
+  return {user,...inventory.write(c,user,p)}
 }
 
 createServer(async(req,res)=>{

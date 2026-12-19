@@ -1,3 +1,4 @@
+import {weatherTypes,adjacent,readiness,battle} from './combat.mjs'
 import {land,route,tiles} from './terrain.mjs'
 import {createHash,randomInt} from 'node:crypto'
 import {blank,forecast,quantities,validate} from './logistics.mjs'
@@ -20,6 +21,10 @@ export function ledger(db){
   transaction(()=>{
     // Additive migration of existing v0.1 saves. No rows are rewritten.
     for(const [table,key,type] of [
+      ['units','morale','INTEGER NOT NULL DEFAULT 75'],
+      ['units','fought','INTEGER NOT NULL DEFAULT 0'],
+      ['units','arrival','TEXT'],
+      ['campaigns','weather',"TEXT NOT NULL DEFAULT 'Clear'"],
       ['units','position','INTEGER'],
       ['units','destination','INTEGER'],
       ['units','source','INTEGER'],
@@ -40,14 +45,14 @@ export function ledger(db){
     `)
   })
   function unpack(row){
-    return {...row,stock:JSON.parse(row.stock),workshop:JSON.parse(row.workshop),plan:{...blank,...JSON.parse(row.plan)}}
+    return {...row,arrival:JSON.parse(row.arrival),stock:JSON.parse(row.stock),workshop:JSON.parse(row.workshop),plan:{...blank,...JSON.parse(row.plan)}}
   }
   function read(c){
-    const stage=sql('SELECT stage FROM campaigns WHERE id=?').get(c.id).stage
+    const {stage,weather}=sql('SELECT stage,weather FROM campaigns WHERE id=?').get(c.id)
     const units=sql("SELECT * FROM units WHERE cid=? AND (side=? OR ?='GM') ORDER BY name,id")
       .all(c.id,c.side,c.side).map(unpack)
-    const review=c.side==='GM'?createHash('sha256').update(JSON.stringify([c.id,stage,units])).digest('hex'):null
-    return {stage,units,review}
+    const review=c.side==='GM'?createHash('sha256').update(JSON.stringify([c.id,stage,weather,units])).digest('hex'):null
+    return {stage,weather,units,review}
   }
   function history(c,side,before){
     check(sides.includes(side)&&(side===c.side||c.side==='GM'),'Access denied')
@@ -58,7 +63,7 @@ export function ledger(db){
   function write(c,user,p){
     return transaction(()=>{
       const {side,action}=p
-      const stage=sql('SELECT stage FROM campaigns WHERE id=?').get(c.id).stage
+      const {stage,weather}=sql('SELECT stage,weather FROM campaigns WHERE id=?').get(c.id)
       function log(team,kind,detail){
         sql('INSERT INTO events(cid,side,stage,actor,kind,detail) VALUES(?,?,?,?,?,?)')
           .run(c.id,team,stage,user,kind,JSON.stringify(detail))
@@ -70,8 +75,49 @@ export function ledger(db){
         return unpack(row)
       }
       function update(u){
-        sql('UPDATE units SET position=?,destination=?,source=?,name=?,stock=?,plan=?,workshop=?,editor=?,revision=revision+1 WHERE id=? AND cid=? AND side=?')
-          .run(u.position,u.destination,u.source,u.name,JSON.stringify(u.stock),JSON.stringify(u.plan),JSON.stringify(u.workshop),user,u.id,c.id,u.side)
+        sql('UPDATE units SET morale=?,fought=?,arrival=?,position=?,destination=?,source=?,name=?,stock=?,plan=?,workshop=?,editor=?,revision=revision+1 WHERE id=? AND cid=? AND side=?')
+          .run(u.morale,u.fought,JSON.stringify(u.arrival),u.position,u.destination,u.source,u.name,JSON.stringify(u.stock),JSON.stringify(u.plan),JSON.stringify(u.workshop),user,u.id,c.id,u.side)
+      }
+      if(['weather','combat','reinforce'].includes(action)){
+        check(c.side==='GM','GM only')
+        const current=read(c)
+        check(p.review===current.review,'Orders changed. Reopen the operations panel.')
+        if(action==='weather'){
+          check(weatherTypes.includes(p.weather),'Unknown weather')
+          sql('UPDATE campaigns SET weather=? WHERE id=?').run(p.weather,c.id)
+          for(const team of sides)log(team,'weather',{name:'Conditions',note:p.weather})
+          return
+        }
+        const unit=current.units.find(u=>u.id===p.id)
+        check(unit,'Choose a formation')
+        if(action==='reinforce'){
+          if(p.arrival===null){
+            unit.arrival=null
+          }else{
+            const {due,stock}=p.arrival||{}
+            check(Number.isSafeInteger(due)&&due>stage&&due<=stage+999,'Choose a future stage')
+            check(quantities(stock,7)&&stock.some(Boolean),'Enter at least one positive quantity')
+            unit.arrival={due,stock}
+          }
+          update(unit)
+          log(unit.side,action,{name:unit.name,note:unit.arrival?'Scheduled for stage '+unit.arrival.due:'Cancelled'})
+          return
+        }
+        const enemy=current.units.find(u=>u.id===p.enemy)
+        check(enemy&&enemy.side!==unit.side&&adjacent(unit.position,enemy.position),'Choose opposing formations in the same or adjacent hexes')
+        for(const v of [unit,enemy]){
+          const reason=readiness(v,stage,v===unit)
+          check(!reason,reason)
+        }
+        const results=battle(unit,enemy,weather,[randomInt(1,7),randomInt(1,7)])
+        const reports=[unit,enemy].map((v,i)=>{
+          const {stock,morale,note}=results[i]
+          update({...v,stock,morale,fought:stage})
+          const detail={name:v.name,note}
+          log(v.side,action,detail)
+          return detail
+        })
+        return {reports}
       }
       if(action==='advance'){
         check(c.side==='GM','GM only')
@@ -82,9 +128,15 @@ export function ledger(db){
           const result=forecast(u)
           check(!result.issues.length,u.name+' · '+result.issues.join(', '))
           log(u.side,'stage',{unit:u,result})
-          update({...u,position:u.destination??u.position,destination:null,stock:result.after,workshop:result.queued,plan:{...u.plan,km:0,ammo:0}})
+          const due=u.arrival?.due===stage+1
+          const stock=result.after.map((n,i)=>n+(due?u.arrival.stock[i]:0))
+          check(quantities(stock,7),u.name+' exceeds capacity after reinforcements')
+          if(due)log(u.side,'arrival',{name:u.name,note:'Arrived for stage '+(stage+1),stock:u.arrival.stock})
+          const morale=u.fought===stage?u.morale:Math.min(100,u.morale+5)
+          update({...u,morale,arrival:due?null:u.arrival,position:u.destination??u.position,destination:null,stock,workshop:result.queued,plan:{...u.plan,km:0,ammo:0}})
         }
-        sql('UPDATE campaigns SET stage=stage+1 WHERE id=?').run(c.id)
+        const nextWeather=weatherTypes[[0,0,0,1,1,2][randomInt(6)]]
+        sql('UPDATE campaigns SET stage=stage+1,weather=? WHERE id=?').run(nextWeather,c.id)
         return
       }
       check(sides.includes(side)&&(side===c.side||c.side==='GM'),'Access denied')

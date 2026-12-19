@@ -76,7 +76,7 @@ h3{margin:5px 0 10px}
 #previewMove{font-weight:600;min-height:24px}
 #mapPanel .scroll{max-height:60vh}
 </style>
-<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.3.0</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
+<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.4.0</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
 <main>
 <section id="access" hidden>
 <small>Field headquarters</small><h1>Campaign desk</h1>
@@ -93,6 +93,9 @@ h3{margin:5px 0 10px}
 <details id="invite"><summary>Team invitation codes</summary><p>Share each reusable code privately with its own side.</p>
 <label>Axis<input readonly id="axis"></label><label>Allies<input readonly id="allies"></label></details>
 <section class="row" id="stageBar"><div><span id="stage"></span><span id="summary"></span></div><button id="review">Review stage</button></section>
+<section><div class="row"><div><small>Field conditions</small><h3 id="weather"></h3></div>
+<div id="operations" class="tools"><button class="alt" id="weatherBtn">Change weather</button><button id="combatBtn">Ground combat</button></div></div>
+<div id="results" style="white-space:pre-line;overflow-wrap:anywhere" role="status"></div></section>
 <section id="mapPanel">
 <div class="row"><h2>Coastal sector</h2><div class="tools"><label><input type="checkbox" id="allLines"> Show all routes</label>
 <button class="alt" id="zoomOut" aria-label="Zoom out">−</button><button class="alt" id="zoomIn" aria-label="Zoom in">+</button></div></div>
@@ -120,6 +123,7 @@ h3{margin:5px 0 10px}
 <div class="row"><span id="taskError" role="alert"></span><button id="apply">Apply</button></div>
 </form></dialog>
 <script type="module">
+import {adjacent,profile,readiness,weatherTypes,penalties} from './combat.mjs'
 import {initBoard} from './board.mjs'
 import {tiles} from './terrain.mjs'
 import {fields,forecast,validate,supplies,vehicles} from './logistics.mjs' 
@@ -152,6 +156,11 @@ const heads=names=>names.map(l=>'<th>'+l+'</th>').join('')
 const updateBoard=initBoard({run,api,planTask,transferTask})
 function renderDesk(){
   updateBoard(state)
+  $('weather').textContent=conditions(state.weather)
+  $('operations').hidden=!state.invites
+  const scope=JSON.stringify([state.c.id,state.user,state.stage])
+  if($('results').dataset.scope!==scope)$('results').textContent=''
+  $('results').dataset.scope=scope
   const count=state.units.filter(u=>forecast(u).issues.length).length
   $('stage').textContent='Supply stage '+state.stage
   $('summary').textContent=!state.units.length?'Add a formation to start planning.':
@@ -168,9 +177,12 @@ function table(side){
   const rows=units.map((u,i)=>{
     const r=projections[i]
     return `<tr><td class="unit"><strong>${escapeText(u.name)}</strong>
+      <div class="muted">Morale ${u.morale}/100${u.fought===state.stage?' · Engaged':''}</div>
       <div class="tools"><button data-op="plan" data-id="${u.id}">Plan</button>
       <button class="alt" data-op="edit" data-id="${u.id}">Edit</button>
-      <button class="alt" data-op="transfer" data-id="${u.id}" ${units.length<2?'disabled title="Add a second formation on this side"':''}>Send</button></div>
+      <button class="alt" data-op="transfer" data-id="${u.id}" ${units.length<2?'disabled title="Add a second formation on this side"':''}>Send</button>
+      ${state.invites?'<button class="alt" data-op="reinforce" data-id="'+u.id+'">Reinforce</button>':''}</div>
+      <div class="muted">${arrivalText(u)}</div>
       <span class="muted">Edited by ${escapeText(u.editor)}</span></td>
       ${u.stock.map((v,j)=>`<td>${fmt(v)}<div class="${r.after[j]<0?'short':'projection'}">${fmt(r.after[j])}</div>
       ${j>4?'<span class="muted">Shop '+fmt(u.workshop[j-5])+' → '+fmt(r.queued[j-5])+'</span>':''}</td>`).join('')}</tr>
@@ -212,6 +224,70 @@ $('dismiss').onclick=()=>$('task').close()
 const reference=u=>({id:u.id,side:u.side,revision:u.revision})
 function numberField(key,label,max,value,decimal){
   return `<label>${label}<input name="${key}" type="number" min="0" max="${max}" step="${decimal?'0.01':'1'}" value="${value}" required></label>`
+}
+const manifest=stock=>stock.map((n,i)=>n?labels[i]+' +'+fmt(n):'').filter(Boolean).join(' · ')
+function arrivalText(u){
+  return u.arrival?'Stage '+u.arrival.due+' · '+manifest(u.arrival.stock):''
+}
+function conditions(w){
+  return w+' · Attack penalty '+penalties[weatherTypes.indexOf(w)]+'%'
+}
+$('weatherBtn').onclick=()=>{
+  const {review,weather}=state
+  openTask('Set current weather','<label>Conditions<select id="conditions">'+weatherTypes.map(w=>
+    '<option value="'+w+'" '+(w===weather?'selected':'')+'>'+conditions(w)+'</option>').join('')+
+    '</select></label><p>Each new stage gets a fresh weather roll. Changes affect subsequent attacks only.</p>',
+    'Set weather',()=>api('weather',{review,weather:$('conditions').value}))
+}
+function reinforce(u){
+  const {review,stage}=state
+  openTask('Reinforce · '+u.name,`
+    <p>One delivery per formation. Saving replaces the previous order. Arrivals follow supply use and movement.</p>
+    <label>Arrival stage<input id="due" type="number" min="${stage+1}" max="${stage+999}" value="${u.arrival?.due??stage+1}" required></label>
+    <div class="pair" id="cargo">${labels.map((l,i)=>numberField('cargo'+i,l,999999999,u.arrival?.stock[i]??0)).join('')}</div>
+    ${u.arrival?'<button class="alt" type="button" id="cancelDelivery">Cancel delivery</button>':''}`,
+    'Schedule delivery',()=>api('reinforce',{review,id:u.id,arrival:{due:$('due').valueAsNumber,
+      stock:[...$('cargo').querySelectorAll('input')].map(el=>el.valueAsNumber)}}))
+  if(u.arrival)$('cancelDelivery').onclick=()=>run(async()=>{
+    await api('reinforce',{review,id:u.id,arrival:null})
+    $('task').close()
+  })
+}
+$('combatBtn').onclick=()=>{
+  const {units,review,stage,weather}=state
+  const targets=a=>units.filter(b=>a.side!==b.side&&adjacent(a.position,b.position)&&!readiness(b,stage,false))
+  const attackers=units.filter(u=>!readiness(u,stage,true)&&targets(u).length)
+  if(!attackers.length){
+    openTask('No eligible engagements','<p>Place opposing staffed formations in the same or neighboring hexes. An attacker needs at least 25 morale and 1 kg of ammo beyond its supply order. Each formation can fight once per stage.</p>'+
+      units.map(u=>'<p>'+escapeText(u.name)+' · '+(readiness(u,stage,true)||'No eligible target nearby')+'</p>').join(''))
+    return
+  }
+  const option=u=>new Option(u.side+' · '+u.name+' · '+tiles[u.position].label,u.id)
+  const pick=id=>units.find(u=>u.id===Number($(id).value))
+  openTask('Ground combat · Stage '+stage,`
+    <p>${conditions(weather)} · Engagements use current positions.</p>
+    <div class="pair"><label>Attacker<select id="attacker"></select></label><label>Defender<select id="defender"></select></label></div>
+    <div id="odds" class="pair"></div>
+    <p>Each side rolls a six-sided die. Resolving spends ammunition, removes casualties and tank losses, and adjusts morale immediately. Both formations are committed for the stage. This cannot be undone.</p>`,
+    'Roll and resolve',async()=>{
+      const {reports}=await api('combat',{review,id:pick('attacker').id,enemy:pick('defender').id})
+      $('results').textContent=reports.map(r=>r.name+' · '+r.note).join('\n')
+    })
+  function preview(){
+    $('odds').innerHTML=['attacker','defender'].map(key=>{
+      const u=pick(key)
+      const s=profile(u,weather,key==='attacker')
+      return '<article><small>'+tiles[u.position].type+' · '+s.modifier+'%</small><h3>Strength '+s.power.toFixed(1)+'</h3>'+
+        fmt(u.stock[0])+' personnel · '+fmt(u.stock[6])+' tanks<br>Morale '+u.morale+'/100<br>Ammo '+s.cost+' of '+s.need+' kg</article>'
+    }).join('')
+  }
+  $('attacker').replaceChildren(...attackers.map(option))
+  $('attacker').onchange=()=>{
+    $('defender').replaceChildren(...targets(pick('attacker')).map(option))
+    preview()
+  }
+  $('defender').onchange=preview
+  $('attacker').onchange()
 }
 function planTask(u){
   const form=$('taskForm')
@@ -261,14 +337,14 @@ $('review').onclick=()=>{
   const blocked=units.some(u=>forecast(u).issues.length)
   const banner=blocked?'<p class="short">Resolve the highlighted shortages or capacity issues first.</p>':
     '<p>This updates both teams immediately. Distance and ammo orders reset. Recurring rates carry forward. This cannot be undone.</p>'
-  openTask('Review stage '+stage,banner+units.map(u=>'<article><h3>'+u.side+' · '+escapeText(u.name)+'</h3>'+report(u)+'</article>').join(''),
+  openTask('Review stage '+stage,banner+units.map(u=>'<article><h3>'+u.side+' · '+escapeText(u.name)+'</h3>'+arrivalText(u)+report(u)+'</article>').join(''),
     blocked?null:'Apply stage '+stage+' to both teams',()=>api('advance',{review}))
 }
 function entry(e){
   const d=e.detail
   const list=(names,values)=>names.map((name,i)=>name+' '+fmt(values[i])).join(' · ')
   let title=d.name,body=''
-  if(d.note){body=escapeText(d.note)}else if(e.kind==='stage'){
+  if(d.note){body=escapeText(d.note)+(d.stock?' · '+manifest(d.stock):'')}else if(e.kind==='stage'){
     title=d.unit.name
     body=report(d.unit)
   }else if(e.kind==='transfer'){
@@ -345,6 +421,7 @@ $('ledger').onclick=e=>{
   if(!op||busy)return
   const {side}=e.target.closest('section').dataset
   const u=state.units.find(x=>x.id===Number(id))
+  if(op==='reinforce')return reinforce(u)
   if(op==='plan')return planTask(u)
   if(op==='transfer')return transferTask(u)
   if(op==='history')return historyTask(side)

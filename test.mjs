@@ -204,6 +204,43 @@ try{
   assert.equal(arrived.source,source.id)
   await restoredGM('remove',ref((await positions())[1]))
   assert.equal((await positions())[0].source,null)
+  const admin=async(action,data={})=>restoredGM(action,{review:(await restoredGM('state')).review,...data})
+  const firstUnit=(await positions())[0]
+  const foe=(await enemy2('state')).units[0]
+  const duel={id:firstUnit.id,enemy:foe.id}
+  for(const action of ['combat','reinforce','weather']){
+    assert.equal((await team2(action,duel)).error,'GM only')
+  }
+  assert.ok((await admin('combat',duel)).error)
+  await enemy2('place',{...ref(foe),hex:50})
+  assert.ok((await admin('weather',{weather:'Invalid'})).error)
+  assert.equal((await admin('weather',{weather:'Sandstorm'})).user,'host')
+  assert.equal((await team2('state')).weather,'Sandstorm')
+  const due=(await team2('state')).stage+1
+  const delivery={id:firstUnit.id,arrival:{due,stock:[12,0,0,0,10,1,0]}}
+  assert.ok((await admin('reinforce',{...delivery,arrival:{...delivery.arrival,due:due-1}})).error)
+  await admin('reinforce',delivery)
+  assert.deepEqual((await positions())[0].arrival,delivery.arrival)
+  assert.equal((await enemy2('state')).units[0].arrival,null)
+  const engagement={...duel,review:(await restoredGM('state')).review}
+  const fight=await restoredGM('combat',engagement)
+  assert.equal(fight.reports.length,2)
+  assert.ok((await restoredGM('combat',engagement)).error)
+  assert.ok((await admin('combat',duel)).error)
+  const hurt=(await positions())[0]
+  assert.ok(hurt.stock[0]<firstUnit.stock[0]&&hurt.stock[4]<firstUnit.stock[4])
+  assert.notEqual(hurt.morale,firstUnit.morale)
+  const report=(await team2('history',{side})).events[0]
+  assert.equal(report.kind,'combat')
+  assert.ok(!JSON.stringify(report).includes(foe.name))
+  assert.equal((await admin('advance')).user,'host')
+  const supplied=(await positions())[0]
+  assert.equal(supplied.arrival,null)
+  assert.equal(supplied.stock[0],hurt.stock[0]+12)
+  assert.equal(supplied.morale,hurt.morale)
+  await admin('advance')
+  assert.equal((await positions())[0].stock[0],supplied.stock[0])
+  assert.equal((await positions())[0].morale,Math.min(100,hurt.morale+5))
   await restoredGM('logout')
   assert.equal((await restoredGM('state')).user,null)
   console.log('Passed v0.1 migration, inventory, transfers, forecasts, rollback, stage, access, concurrency and restart checks')

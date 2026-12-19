@@ -1,6 +1,22 @@
-# North Africa • Campaign Desk 0.3.0
+# North Africa • Campaign Desk 0.4.0
 
 Self-hosted multiplayer campaign assistant with shared inventories, per-formation logistics plans and GM stage review. Enter your own formations, orders and rates. This release uses configurable calculations. It includes no published game data, maps or official game tables.
+
+## Version 0.4 · Ground operations
+
+These are original tabletop house rules. Back up campaign.sqlite while the host is stopped, then copy it beside start.mjs in the new version. The automatic migration retains existing data and starts old formations at 75 morale, with clear skies and no scheduled deliveries.
+
+1. **Change weather** lets the GM set conditions. Each stage opens with an automatic roll after the initial clear stage. Clear has a 3 in 6 chance, haze 2 in 6 and sandstorm 1 in 6. Haze cuts attack strength by 10% and sandstorm by 30%. Weather only affects combat.
+2. **Ground combat** lets the GM pick an eligible attacker and defender in the same or neighboring hexes. Current positions count. Movement orders resolve later. Each staffed formation can participate once per stage. Attacking requires at least 25 morale and 1 kg of ammo beyond the supply plan. An unarmed defender can still fight.
+3. **Roll and resolve** immediately commits both sides. The GM sees both results. Each team sees its own report under **Activity**. Casualties and destroyed tanks leave inventory. Combat does not capture hexes or force retreats. Check supply forecasts again before advancing.
+4. **Reinforce** in a formation row lets the GM schedule, replace or cancel one delivery per formation. Enter the arrival stage and any combination of personnel, vehicles or supplies. On stage advance, movement and supply use resolve first, then due deliveries reach their recipients. These deliveries cannot cover earlier shortages. Inventory overflow blocks the whole advance. Deleting the recipient deletes its pending delivery.
+
+### How a battle resolves
+
+- Ammo demand is one kg per 100 personnel rounded up plus one kg per ready tank. Both sides spend available unreserved ammo up to demand. The supply plan reserves its ammo for separate expenditure.
+- Base power is personnel plus 40 per ready tank. Multiply by the morale factor (0.5 + morale / 200), ammunition factor (0.35 + 0.65 × fraction supplied), and weather or cover factor. Defenders gain 30% on ridges, 15% in dunes and 10% at oases.
+- Each side independently rolls a d6. Multiply power by 0.8 + 0.06 × roll and round to two decimals. The higher score wins. The opponent's share of the combined score scales losses of 15% of personnel and 20% of ready tanks, rounded to whole counts with at least one personnel casualty.
+- A win grants 4 morale, a draw costs 5 and a defeat costs 15. A stage without combat restores 5. Morale stays between 0 and 100.
 
 ## Version 0.3 · Coastal sector
 
