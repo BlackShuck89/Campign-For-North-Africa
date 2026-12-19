@@ -65,6 +65,7 @@ export function resolveAir(units,weather){
     if(!remaining){notes.push('Flight turned back');continue}
     const contacts=units.filter(v=>v.side!==u.side&&v.position===hex)
     if(type===0){
+      results.get(u.id).sighting={hex,note:contacts.length?contacts.length+' contact(s)'+(weather==='Haze'?' · Haze':' · '+contacts.reduce((n,v)=>n+v.stock[0],0)+' personnel · '+contacts.reduce((n,v)=>n+v.stock[6],0)+' tanks'):'Clear of contacts'}
       notes.push(contacts.length?contacts.map(v=>weather==='Haze'?'Unidentified formation':
         v.name+' ('+v.stock[0]+' personnel, '+v.stock[6]+' tanks)').join(' / '):'No contacts')
     }else{

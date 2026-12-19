@@ -1,3 +1,4 @@
+import {ports,sides} from './theater.mjs'
 import {icon,counter} from './symbols.mjs'
 import {permitted} from './command.mjs'
 import {distance} from './air.mjs'
@@ -10,10 +11,15 @@ const coords=id=>tiles[id].cx+','+tiles[id].cy
 const ref=u=>({id:u.id,side:u.side,revision:u.revision})
 const info=r=>r.km+' km · '+r.cost+' terrain points'
 const line=(r,color,dash='')=>r?'<polyline fill="none" points="'+r.path.map(coords).join(' ')+'" stroke="'+color+'" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="'+dash+'"/>':''
-const background=tiles.map(t=>{
+const defs=`<defs>
+<linearGradient id="wash" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".2"/><stop offset="1" stop-color="#753b16" stop-opacity=".08"/></linearGradient>
+<linearGradient id="bay" x2="0" y2="1"><stop stop-color="#659fae"/><stop offset="1" stop-color="#a5d6ce"/></linearGradient>
+</defs>`
+const background=defs+tiles.map(t=>{
   const {cx,cy,type,id,label,color}=t
   return `<g data-hex="${id}" transform="translate(${cx} ${cy})"><title>${label} · ${type}</title>
-    <path d="M0 -25.4 L22 -12.7 V12.7 L0 25.4 -22 12.7 V-12.7Z" fill="${color}" stroke="#634522" stroke-opacity=".3"/>
+    <path d="M0 -25.4 L22 -12.7 V12.7 L0 25.4 -22 12.7 V-12.7Z" fill="${type==='Sea'?'url(#bay)':color}" stroke="#634522" stroke-opacity=".3"/>
+    <path d="M0 -25.4 L22 -12.7 V12.7 L0 25.4 -22 12.7 V-12.7Z" fill="url(#wash)"/>
     <text y="-7" font-size="10">${label}</text><g color="${type==='Sea'?'#235d66':'#71471e'}">${icon(type,17,-8.5,-4)}</g></g>`
 }).join('')
 
@@ -51,8 +57,21 @@ export function initBoard({run,api,planTask,transferTask,flightTask}){
     for(const [id,stack] of groups){
       const active=here===id
       const v=active?u:stack[0]
-      overlay+=counter(v,stack,active,coords(id))
+      overlay+='<g class="token">'+counter(v,stack,active,coords(id))+'</g>'
     }
+    const t=state.theater
+    for(const team of sides){
+      const {cx,cy}=tiles[ports[team]]
+      const fill=team==='Axis'?'#843c26':'#174f67'
+      overlay+=`<g transform="translate(${cx} ${cy-29})" fill="${fill}"><circle r="12" stroke="white"/><path d="M0 -4V7M-7 0Q0 13 7 0M-4 -2H4" stroke="white" fill="none" stroke-width="1.8"/><circle cy="-6" r="2" stroke="white"/></g>`
+      if(t[team]&&!['Hold','Interdict'].includes(t[team].order)){
+        overlay+=`<g transform="translate(${cx} ${cy-64})" fill="${fill}" stroke="white"><path d="M-16 -2H16L10 6H-10Z M-10 -2V-9H6V-2 M-5 -9V-13H1V-9"/><path d="M0 7v13" stroke-dasharray="2 2"/></g>`
+      }
+      for(const i of t[team]?.intel||[])if(i.stage===state.stage-1){
+        overlay+=`<g transform="translate(${coords(i.hex)})"><path d="M-9 15Q0 5 9 15Q0 25 -9 15" fill="white" stroke="#373050"/><circle cy="15" r="3" fill="#373050"/></g>`
+      }
+    }
+    if(t.goal)overlay+=`<g transform="translate(${coords(t.hex)})"><path d="M-20 12V-24h14l-3 5 3 5h-14" stroke="#553712" stroke-width="2" fill="#ffdb50"/></g>`
     if(chosen)overlay+='<circle cx="'+tiles[target].cx+'" cy="'+tiles[target].cy+'" r="20" fill="none" stroke="#1e352c" stroke-width="3"/>'
     $('overlay').innerHTML=overlay
     $('mapFlight').hidden=!u?.air

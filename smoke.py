@@ -162,6 +162,19 @@ with sync_playwright() as pw:
     gm.click('#import')
     expect(gm.locator('#title')).to_have_text('Field test (copy)')
     expect(gm.locator('#ledger')).to_contain_text('Recon')
+    gm.click('#back')
+    gm.fill('#create [name=name]','Harbor patrol')
+    gm.select_option('#scenario','coast')
+    gm.click('text=Create campaign')
+    expect(gm.locator('#theater')).to_contain_text('Coastal crossing')
+    gm.click('[data-fleet=Axis]')
+    gm.select_option('#navalOrder','Fuel')
+    gm.click('#apply')
+    expect(gm.locator('.fleet.Axis')).to_contain_text('Order · Fuel')
+    gm.click('#review')
+    gm.click('#apply')
+    expect(gm.locator('.fleet.Axis')).to_contain_text('Fuel 500')
+    expect(gm.locator('#overlay .token')).to_have_count(4)
     # The host panel must run on a separate port and never be accessible to players.
     import os, subprocess, re
     host = subprocess.Popen(['node','start.mjs','--gui'],env={**os.environ,'DESK_NO_BROWSER':'1'},

@@ -93,8 +93,21 @@ svg[aria-hidden]{vertical-align:middle;flex-shrink:0}
 #ledger th{font-size:14px}
 #ledger th svg{display:block;margin:0 0 4px auto}
 #weather svg{margin-right:6px;color:#9c521e}
+section{box-shadow:0 3px 10px #3c311309}
+#theater h2{margin:2px 0 4px}
+#theater .grid{margin-top:18px}
+.fleet{background:#f4f1e6;border-radius:6px;padding:12px 15px;border-left:5px solid #8e452b}
+.fleet.Allies{border-color:#235f76;background:#eef5f4}
+.fleet p{margin:5px 0;font-size:14px}
+.fleet button{font-size:14px;padding:6px 10px}
+.score{font:17px Georgia;border:1px solid #d9d3bb;padding:12px;border-radius:7px}
+.score p{margin:6px 0;color:#8c4419}
+#mapPanel .scroll{border:1px solid #c6baa0;border-radius:8px}
+#board{background:#e9d3a9}
+#board g[data-hex]:hover>path{stroke:#fff;stroke-width:2}
+#overlay .token{filter:drop-shadow(0 2px 1px #35271055)}
 </style>
-<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.8.0</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
+<header><small>✦ &nbsp; NORTH AFRICA &nbsp; / &nbsp; CAMPAIGN DESK &nbsp; 0.9.0</small><div id="account" hidden><span id="who"></span> <button id="logout">Sign out</button></div></header>
 <main>
 <section id="access" hidden>
 <small>Field headquarters</small><h1>Campaign desk</h1>
@@ -103,7 +116,9 @@ svg[aria-hidden]{vertical-align:middle;flex-shrink:0}
 <div class="row"><button value="login">Sign in</button><button class="alt" value="register">Create account</button></div></form>
 </section>
 <div id="lobby" hidden><h1>Your campaigns</h1><div id="cards"></div>
-<div class="grid"><section><h2>Host a campaign</h2><form id="create"><label>Campaign name<input name="name" maxlength="80" required></label><button>Create campaign</button></form></section>
+<div class="grid"><section><h2>Host a campaign</h2><form id="create"><label>Campaign name<input name="name" maxlength="80" required></label><label>Scenario<select id="scenario" name="scenario"><option value="open">Open play · Empty map</option><option value="coast">Coastal crossing · 3 points</option><option value="oasis">Oasis watch · 5 points</option><option value="custom">Custom objective</option></select></label>
+<fieldset id="custom" hidden disabled><label>Objective<select name="objective" id="objectiveHex"></select></label><label>Victory points<input name="goal" type="number" min="1" max="99" value="3" required></label></fieldset>
+<button>Create campaign</button></form></section>
 <section><h2>Join a team</h2><form id="join"><label>Invitation code<input name="code" required></label><button>Join campaign</button></form></section></div>
 <section><h2>Import campaign</h2><p>Start a separate copy with fresh team codes. Accounts, activity, checkpoints and alerts stay on the source host.</p>
 <label>Campaign file · up to 8 MiB<input id="archive" type="file" accept=".json"></label><button id="import">Import as new campaign</button></section></div>
@@ -112,6 +127,7 @@ svg[aria-hidden]{vertical-align:middle;flex-shrink:0}
 <div class="row"><h1 id="title"></h1><button class="alt" id="export" hidden>Export campaign</button></div>
 <details id="invite"><summary>Team invitation codes</summary><p>Share each reusable code privately with its own side.</p>
 <label>Axis<input readonly id="axis"></label><label>Allies<input readonly id="allies"></label></details>
+<section id="theater"></section>
 <section id="command"></section>
 <section class="row" id="stageBar"><div><span id="stage"></span><span id="summary"></span></div><button id="review">Review stage</button></section>
 <section><div class="row"><div><small>Field conditions</small><h3 id="weather"></h3></div>
@@ -124,7 +140,7 @@ svg[aria-hidden]{vertical-align:middle;flex-shrink:0}
 <p id="routeInfo"></p>
 <div class="scroll"><svg id="board" viewBox="0 0 1086 400" text-anchor="middle" aria-label="Coastal sector hex map"><g id="terrain"></g><g id="overlay"></g></svg></div>
 <div id="keyMap"></div>
-<div id="unitKeys"></div><div id="routeKeys"></div><p class="muted">10 km per step · Routes minimize terrain cost. Symbols show the selected or first unit in a stack.</p>
+<p class="muted">Anchor · Supply port &nbsp; / &nbsp; Flag · Scoring hex &nbsp; / &nbsp; Ship · Convoy inbound &nbsp; / &nbsp; Eye · Recent sighting</p><div id="unitKeys"></div><div id="routeKeys"></div><p class="muted">10 km per step · Routes minimize terrain cost. Symbols show the selected or first unit in a stack.</p>
 <p aria-live="polite" id="previewMove"></p>
 <div class="tools"><button id="place">Place unit</button><button id="mapFlight" hidden>Plan flight</button><button id="move">Save move</button><button id="cancelMove" class="alt">Cancel move</button></div>
 <p class="muted">Saving a move replaces the planned distance. The GM applies moves at stage resolution.</p>
@@ -151,6 +167,7 @@ svg[aria-hidden]{vertical-align:middle;flex-shrink:0}
 <script type="module">
 import {icon,unitType,resources} from './symbols.mjs'
 import {duties,permitted} from './command.mjs'
+import {ports,sides,cargo,orders,winner} from './theater.mjs'
 import {aircraft,missions,flight} from './air.mjs'
 import {adjacent,profile,readiness,weatherTypes,penalties} from './combat.mjs'
 import {initBoard} from './board.mjs'
@@ -239,7 +256,63 @@ function keys(){
     '<span><svg width="36" height="12" aria-hidden="true"><path d="M0 6H36" stroke="'+['#fff9db','#a43213','#006377','#5c3480'][i]+'" stroke-width="4" stroke-dasharray="'+['none','8 6','3 7','9 4'][i]+'"/></svg> '+text+'</span>').join('')
 }
 keys()
+$('scenario').onchange=()=>{
+  $('custom').hidden=$('scenario').value!=='custom'
+  $('custom').disabled=$('custom').hidden
+}
+for(const tile of tiles.filter(t=>t.cost))$('objectiveHex').add(new Option(tile.label+' · '+tile.type,tile.id))
+function renderTheater(){
+  const {theater:t,invites,c,locked,version,stage}=state
+  const teams=invites?sides:[c.side]
+  const victory=winner(t)
+  const objective=t.goal?'Hold '+tiles[t.hex].label+' · First to '+t.goal+' points':'No scoring limit'
+  $('theater').innerHTML=`<div class="row"><div><small>Campaign objective</small><h2>${t.name}</h2>${objective}</div>
+    <div class="score"><b>Axis ${t.score.Axis}</b> &nbsp; / &nbsp; <b>Allies ${t.score.Allies}</b>
+    ${victory?'<p>Final result · '+victory+'</p>':''}</div>
+    ${invites?'<button id="pow" class="alt">Prisoner transfer</button>':''}</div>
+    <div class="grid">${teams.map(side=>{
+      const f=t[side]
+      const docks=tiles[ports[side]].label
+      const supplies=f.queue.map((n,i)=>n?cargo[i]+' '+fmt(n):'').filter(Boolean)
+      const contacts=f.intel.map(i=>'<p>Stage '+i.stage+' · '+tiles[i.hex].label+' · '+escapeText(i.note)+'</p>').join('')
+      return `<div class="fleet ${side}"><div class="row"><strong>${side} · Port ${docks}</strong><button data-fleet="${side}">Fleet orders</button></div>
+      <p>Order · ${f.order} &nbsp; | &nbsp; Prisoners held · ${t.captives[side]}</p>
+      <p>Awaiting unloading · ${supplies.join(' · ')||'Empty'}</p>
+      ${contacts?'<button class="alt" data-intel="'+side+'">Recon reports ('+f.intel.length+')</button>':''}</div>`
+    }).join('')}</div>`
+  for(const btn of $('theater').querySelectorAll('[data-fleet]')){
+    const side=btn.dataset.fleet
+    btn.disabled=!!locked||(!invites&&!permitted(c.role,'naval'))
+    btn.onclick=()=>{
+      openTask(side+' fleet · Stage '+stage,`
+        <label>Naval order<select id="navalOrder"></select></label>
+        <p>Choose one convoy or interdict the opposing convoy. A standard shipment carries 1,000 units and loses 500 if intercepted. An escorted shipment carries 750 and loses 75.</p>
+        <p>At the end of the stage the first friendly formation by name at ${tiles[ports[side]].label} takes up to ${state.weather==='Sandstorm'?250:500} units. Enemy troops block unloading. Surplus waits in port.</p>
+        <p class="muted">Priority · Fuel, water, food, ammo. Liquids use liters and dry cargo uses kilograms. Hold cancels the outgoing order.</p>`,
+        'Save naval order',()=>api('naval',{side,version,order:$('navalOrder').value}))
+      orders.forEach(order=>$('navalOrder').add(new Option(order,order)))
+      $('navalOrder').value=t[side].order
+    }
+  }
+  for(const btn of $('theater').querySelectorAll('[data-intel]')){
+    const side=btn.dataset.intel
+    btn.onclick=()=>openTask(side+' reconnaissance','<p>Opening positions at the time of each flight. Reports may be out of date.</p>'+
+      t[side].intel.map(i=>'<article>Stage '+i.stage+' · '+tiles[i.hex].label+' · '+escapeText(i.note)+'</article>').join(''))
+  }
+  if(invites){
+    $('pow').disabled=!!locked||!state.units.length
+    $('pow').onclick=()=>{
+      openTask('Prisoner transfer',`<label>Action<select id="exchange"><option value="capture">Capture from formation</option><option value="release">Return to formation</option></select></label>
+        <label>Formation losing or receiving personnel<select id="prisonerUnit"></select></label>
+        <label>Personnel<input id="quantity" required type="number" min="1" step="1" value="1"></label>
+        <p>Capture requires opposing troops in the same or a neighboring hex. Returns draw from the opposing side’s prisoner count. Changes take effect immediately.</p>`,
+        'Apply transfer',()=>api('pow',{version,id:Number($('prisonerUnit').value),count:$('quantity').valueAsNumber,release:$('exchange').value==='release'}))
+      state.units.forEach(u=>$('prisonerUnit').add(new Option(u.side+' · '+u.name+' · '+u.stock[0],u.id)))
+    }
+  }
+}
 function renderDesk(){
+  renderTheater()
   commandPanel()
   $('alerts').hidden=!state.invites
   if(state.invites){
@@ -504,7 +577,7 @@ $('review').onclick=()=>{
   const blocked=grounded||units.some(u=>forecast(u).issues.length)
   const banner=grounded?'<p class="short">Cancel all scheduled flights during a sandstorm.</p>':blocked?'<p class="short">Resolve the highlighted shortages or capacity issues first.</p>':
     '<p>This updates both teams immediately. Distance and ammo orders reset. Recurring rates carry forward. The previous state will be saved as a checkpoint.</p>'
-  openTask('Review stage '+stage,banner+units.map(u=>'<article><h3>'+u.side+' · '+escapeText(u.name)+'</h3>'+arrivalText(u)+report(u)+'</article>').join(''),
+  openTask('Review stage '+stage,banner+'<p>Fleet orders · Axis '+state.theater.Axis.order+' / Allies '+state.theater.Allies.order+'</p>'+units.map(u=>'<article><h3>'+u.side+' · '+escapeText(u.name)+'</h3>'+arrivalText(u)+report(u)+'</article>').join(''),
     blocked?null:'Apply stage '+stage+' to both teams',()=>api('advance',{review}))
 }
 function entry(e){
@@ -582,6 +655,7 @@ for(const id of ['auth','create','join']){
       const result=await api(id==='auth'?e.submitter.value:id,Object.fromEntries(new FormData($(id))))
       cid=result.cid||null
       $(id).reset()
+      if(id==='create')$('scenario').onchange()
     })
   }
 }

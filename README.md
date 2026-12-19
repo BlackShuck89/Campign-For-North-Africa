@@ -1,8 +1,33 @@
-# North Africa • Campaign Desk 0.8.0
+# North Africa • Campaign Desk 0.9.0
 
 Self-hosted multiplayer campaign assistant with shared inventories, per-formation logistics plans and GM stage review. Enter your own formations, orders and rates. This release uses configurable calculations. The map and rules are original. No published game assets are included.
 
 ![Map counters, supply symbols and route patterns](field-key.svg)
+
+## Version 0.9 · Mediterranean supply and objectives
+
+![Coastal crossing example with two convoys, a supply line, movement and a scout report](sector.png)
+
+Stop the old server and back up campaign.sqlite. Copy it beside start.mjs in your new folder. Existing saves and older portable exports start in Open play. New exports and checkpoints also preserve orders, queued cargo, prisoner counts, reconnaissance and scores.
+
+### Start a scenario
+
+Choose a scenario in the lobby. **Open play** starts empty with no victory target. **Coastal crossing** awards victory at three points for M3. **Oasis watch** uses five points at L7. **Custom objective** lets you choose any land hex and a target from 1 to 99. Scored games start with a harbor unit and a mobile column per side. Set your own consumption rates in each formation's plan.
+
+The side with personnel alone on the flag hex after movement and arrivals earns one point per stage. Empty and contested hexes score nothing. Scores are public. The result freezes at the target while play may continue.
+
+### Supply by sea
+
+- Use **Fleet orders** as GM, Commander or Logistics. Each side gets one private order per stage. Send up to 1,000 units of one supply from off-map, take the smaller escorted load, or use the fleet to interdict the opposing convoy. Hold clears an order. An unescorted shipment delivers 500 if intercepted and 1,000 otherwise. An escorted one delivers 675 or 750.
+- The Axis port is B3 and the Allied port is W4. An anchor marks each port and a ship shows an incoming friendly convoy. Cargo arrives after movement, consumption and reinforcements. It cannot pay the current stage's costs.
+- The first friendly formation by name at the port automatically receives up to 500 units per stage, or 250 in a sandstorm. Fuel, water, food and ammunition unload in that order. One liter or kilogram uses one capacity unit. Enemy personnel or a missing receiver hold cargo in the queue. Use **Send** for onward transfers.
+- These are abstract convoy orders. Ship inventories and individual naval battles are outside this version.
+
+### Personnel and intelligence
+
+**Prisoner transfer** lets the GM move personnel into opposing custody when opposing troops are within one hex, or return prisoners to a friendly formation. Transfers take effect immediately. Each side's total prisoners held is public.
+
+An eye on the map marks the previous stage's successful scout observations, including empty hexes. **Recon reports** keeps the last 12 observations per team, with stage and location. Haze hides strength estimates. Sightings show positions at the start of the reported stage.
 
 ## Version 0.8 · Portable host and campaign files
 

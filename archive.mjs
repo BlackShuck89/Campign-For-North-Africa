@@ -1,3 +1,4 @@
+import {importTheater} from './theater.mjs'
 import {randomBytes,randomInt} from 'node:crypto'
 import {validate,quantities} from './logistics.mjs'
 import {weatherTypes} from './combat.mjs'
@@ -14,7 +15,7 @@ const whole=(n,max)=>Number.isSafeInteger(n)&&n>=0&&n<=max
 export function exportCampaign(c,view){
   const {stage,weather,coordinated}=view
   const units=view.units.map(({cid,editor,revision,...unit})=>unit)
-  const archive={format,name:c.name,stage,weather,coordinated,units}
+  const archive={format,theater:view.theater,name:c.name,stage,weather,coordinated,units}
   check(units.length<=5000&&Buffer.byteLength(JSON.stringify(archive))<=maxBytes,'Campaign exceeds the portable format limits')
   return archive
 }
@@ -53,6 +54,7 @@ export function importCampaign(db,user,file){
     const cid=db.prepare('INSERT INTO campaigns(name,axis,allies,stage,weather,coordinated) VALUES(?,?,?,?,?,?)')
       .run(file.name.slice(0,73)+' (copy)',code(),code(),file.stage,file.weather,file.coordinated).lastInsertRowid
     db.prepare("INSERT INTO members(cid,user,side) VALUES(?,?,'GM')").run(cid,user)
+    db.prepare('UPDATE campaigns SET theater=? WHERE id=?').run(JSON.stringify(importTheater(file.theater)),cid)
     const add=db.prepare(`INSERT INTO units(id,cid,side,name,stock,revision,editor,position,destination,source,
       morale,fought,arrival,air,plan,workshop) VALUES(?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?)`)
     const json=JSON.stringify

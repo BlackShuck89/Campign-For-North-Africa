@@ -1,14 +1,15 @@
+import {setupScenario} from './theater.mjs'
 import {exportCampaign,importCampaign} from './archive.mjs'
 import {notifications} from './discord.mjs'
 import {dedicatedConfig} from './hosting.mjs'
 import {ledger} from './ledger.mjs'
-const mapFiles=new Map(['/command.mjs','/symbols.mjs','/air.mjs','/combat.mjs','/terrain.mjs','/board.mjs'].map(path=>[path,readFileSync(new URL('.'+path,import.meta.url))]))
+const mapFiles=new Map(['/theater.mjs','/command.mjs','/symbols.mjs','/air.mjs','/combat.mjs','/terrain.mjs','/board.mjs'].map(path=>[path,readFileSync(new URL('.'+path,import.meta.url))]))
 const engine=readFileSync(new URL('./logistics.mjs',import.meta.url))
 import {openTunnel} from './online.mjs'
 import {createServer} from 'node:http'
 import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
-import {randomBytes,scrypt,timingSafeEqual} from 'node:crypto'
+import {randomInt,randomBytes,scrypt,timingSafeEqual} from 'node:crypto'
 import {promisify} from 'node:util'
 
 const html=readFileSync(new URL('./index.html',import.meta.url))
@@ -82,6 +83,15 @@ async function handle(p,req,res){
     try{
       const cid=sql('INSERT INTO campaigns(name,axis,allies) VALUES(?,?,?)').run(label(p.name),token(),token()).lastInsertRowid
       sql("INSERT INTO members(cid,user,side) VALUES(?,?,'GM')").run(cid,user)
+      const t=setupScenario(p.scenario,p.objective,p.goal)
+      sql('UPDATE campaigns SET theater=? WHERE id=?').run(JSON.stringify(t),cid)
+      if(t.goal){
+        const add=sql('INSERT INTO units(id,cid,side,name,position,stock,revision,editor) VALUES(?,?,?,?,?,?,1,?)')
+        for(const [team,port,front] of [['Axis',49,82],['Allies',94,86]]){
+          add.run(randomInt(1,2**47),cid,team,team+' Harbor',port,'[0,3000,2000,2000,1000,20,0]',user)
+          add.run(randomInt(1,2**47),cid,team,team+' Column',front,'[200,3000,2500,1500,800,12,6]',user)
+        }
+      }
       db.exec('COMMIT')
       return {user,cid}
     }catch(e){db.exec('ROLLBACK');throw e}

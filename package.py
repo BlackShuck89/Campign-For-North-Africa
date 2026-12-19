@@ -24,10 +24,10 @@ name = 'CampaignDesk-'+json.loads(Path('version.json').read_text())['version']+'
 folder = Path('dist')/name
 runtime = folder/'runtime'
 runtime.mkdir(parents=True)
-for filename in ('Start.sh','Start.cmd','Start.command','README.md','field-key.svg','version.json',
+for filename in ('Start.sh','Start.cmd','Start.command','README.md','field-key.svg','sector.png','version.json',
                  'launcher.html','index.html','air.mjs','archive.mjs','board.mjs','combat.mjs',
                  'command.mjs','discord.mjs','hosting.mjs','launcher.mjs','ledger.mjs','logistics.mjs',
-                 'online.mjs','server.mjs','start.mjs','symbols.mjs','terrain.mjs'):
+                 'online.mjs','server.mjs','start.mjs','symbols.mjs','terrain.mjs','theater.mjs'):
     shutil.copyfile(filename,folder/filename)
 for filename in ('Start.sh','Start.command'):
     (folder/filename).chmod(0o755)
