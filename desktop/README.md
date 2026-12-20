@@ -18,4 +18,6 @@ Optional update checks compare the desktop branch version file. Download replace
 
 ## Building
 
-See .github/workflows/native.yml for the runner setup. Prepare the native runtime with package.py, then desktop/build.py. The latter consumes a clean platform-matched dist folder, generates the icon set and embeds an engine archive at compile time. The Tauri front end uses WebView2, WKWebView or WebKitGTK. No remote Tauri command permissions are granted. Rust builds require the Tauri 2 tooling and platform prerequisites. Server execution does not require the Tauri UI.
+See .github/workflows/native.yml for the runner setup. Prepare the native runtime with package.py, then desktop/build.py. The latter consumes a clean platform-matched dist folder, generates the icon set and embeds an engine archive at compile time. The separate server manifest is in headless. The Tauri front end uses WebView2, WKWebView or WebKitGTK. No remote Tauri command permissions are granted. Rust builds require the Tauri 2 tooling and platform prerequisites. Server execution does not require the Tauri UI.
+
+The separate headless Cargo manifest uses only the runtime wrapper and terminal signal handling. The build runs a disposable local server and tests its health, then starts the actual desktop app with a temporary profile. Both the control panel and a second game WebView must make their normal API requests before the desktop test passes.

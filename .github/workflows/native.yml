@@ -42,7 +42,7 @@ jobs:
       - run: npm install --no-save @tauri-apps/cli@2
       - name: Build standalone server
         working-directory: desktop
-        run: cargo build --release --bin desk-server
+        run: cargo build --manifest-path ../headless/Cargo.toml --release --target-dir target
       - name: Build Windows executable
         if: runner.os == 'Windows'
         working-directory: desktop

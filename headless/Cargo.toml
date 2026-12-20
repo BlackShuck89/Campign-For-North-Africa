@@ -1,0 +1,23 @@
+[package]
+name = "desk-server"
+version = "1.0.0"
+edition = "2021"
+
+[lib]
+name = "campaign_desk"
+path = "../desktop/src/lib.rs"
+
+[[bin]]
+name = "desk-server"
+path = "main.rs"
+
+[dependencies]
+flate2 = "1"
+tar = "0.4"
+tempfile = "3"
+dirs = "6"
+ctrlc = { version = "3", features = ["termination"] }
+
+[profile.release]
+strip = true
+debug = false

@@ -26,6 +26,24 @@ with tempfile.TemporaryDirectory(prefix='Desk test ') as data:
         p.terminate()
         p.wait(timeout=15)
         if system=='Windows': time.sleep(2)
+# Require a real WebView to load both the host panel and the game application.
+with tempfile.TemporaryDirectory(prefix="Desktop profile ") as profile:
+    if system=='Windows':
+        binary=release/'campaign-desk.exe'
+    elif system=='Linux':
+        binary=next((release/'bundle/appimage').glob('*.AppImage'))
+    else:
+        import plistlib
+        contents=next((release/'bundle/macos').glob('*.app'))/'Contents'
+        binary=contents/'MacOS'/plistlib.loads((contents/'Info.plist').read_bytes())['CFBundleExecutable']
+    cmd=[str(binary)]
+    if system=='Linux':
+        cmd=['xvfb-run','-a',*cmd]
+    result=subprocess.run(cmd,env={**os.environ,'DESK_HOME':profile,'DESK_SELF_TEST':'1',
+        'WEBKIT_DISABLE_DMABUF_RENDERER':'1'},check=True,timeout=100)
+    assert Path(profile,'desktop-ready').read_text()=='ready'
+    assert Path(profile,'campaign.sqlite').exists()
+    print('Native host and player WebView checks passed.')
 prefix='CampaignDesk-1.0.0-'+system+'-'+platform.machine()
 for kind in ['Desktop','Server']:
     target=Path('out')/kind

@@ -52,6 +52,7 @@ function label(value){
   return value.trim()
 }
 async function handle(p,req,res){
+  if(process.env.DESK_SELF_TEST==='1'&&process.send&&p.action==='state')process.send({gameReady:true})
   const sid=req.headers.cookie?.match(/(?:^|; *)session=([a-f0-9]+)/)?.[1]
   const session=sessions.get(sid)
   if(p.action==='register'||p.action==='login'){

@@ -8,6 +8,8 @@ import {setup,dedicatedConfig} from './hosting.mjs'
 
 const native=process.env.DESK_NATIVE==='1'
 const asset=name=>fileURLToPath(new URL(name,import.meta.url))
+const testing=native&&process.env.DESK_SELF_TEST==='1'
+let verified=false
 const html=readFileSync(asset('launcher.html'))
 const secret=randomBytes(24).toString('hex')
 const version=JSON.parse(readFileSync(asset('version.json'))).version
@@ -53,13 +55,22 @@ function launch(){
     if(b.toString().includes('Cannot launch cloudflared'))issue='Install cloudflared or use the portable build.'
   })
   proc.on('message',data=>{
+    if(testing&&proc===child&&data.gameReady){
+      verified=true
+      stop()
+      return
+    }
     if(proc===child&&data.stats){stats=data.stats;return}
-    if(proc===child&&status==='Starting'&&data.url){url=data.url;status='Running'}
+    if(proc===child&&status==='Starting'&&data.url){url=data.url;status='Running';if(testing)console.log('PLAY '+url)}
   })
   proc.on('error',()=>{issue='Could not start host.'})
   proc.on('close',()=>{
     if(proc!==child)return
     stats=null
+    if(testing&&verified){
+      writeFileSync('desktop-ready','ready',{flag:'wx'})
+      console.log('EXIT')
+    }
     child=null
     url=''
     status=status==='Stopping'?'Stopped':issue||'Host exited. Check the configuration or run the console launcher for diagnostics.'
@@ -97,6 +108,10 @@ const server=createServer(async(req,res)=>{
     let body=''
     for await(const chunk of req){body+=chunk;if(body.length>2048)throw Error('Request too large')}
     const p=JSON.parse(body)
+    if(testing&&p.action==='state'&&!child&&!verified){
+      config={mode:'local',port:18796,auto:false}
+      launch()
+    }
     if(native&&p.action==='play'){
       let link
       try{link=new URL(p.link)}catch{throw Error('Paste a valid player link.')}

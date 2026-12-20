@@ -10,3 +10,4 @@ dist/
 desktop/engine.tar.gz
 desktop/target/
 desktop/icons/
+headless/target/
