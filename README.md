@@ -1,3 +1,5 @@
+> **Desktop preview** · [Native setup and server commands](desktop/README.md) · [Desktop and server downloads](https://github.com/BlackShuck89/Campign-For-North-Africa/actions/workflows/native.yml)
+
 # North Africa • Campaign Desk 1.0.0
 
 Self-hosted multiplayer campaign assistant with shared inventories, per-formation logistics plans and GM stage review. Enter your own formations, orders and rates. This release uses configurable calculations. The map and rules are original. No published game assets are included.

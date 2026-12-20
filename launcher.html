@@ -18,6 +18,10 @@ fieldset{padding:0;margin:0;border:0}p{overflow-wrap:anywhere}a{color:#18594e}#e
 </style>
 <main><header><div class="row"><small id="version">CAMPAIGN DESK</small><strong id="status">Connecting</strong></div>
 <h1>Host a campaign</h1>Keep this control panel private. Share only the player link.</header>
+<section id="native" hidden>
+<label>Join a campaign<input id="playerLink" placeholder="Paste the player link from your host" autocomplete="off"></label>
+<button id="joinGame">Join in a new window</button>
+</section>
 <section><fieldset id="options" disabled>
 <label>Hosting mode<select id="mode"><option value="local">Local · This computer</option><option value="lan">LAN · Trusted network</option><option value="online">Online · Temporary tunnel</option><option value="dedicated">Dedicated · Permanent HTTPS address</option></select></label>
 <p id="hint"></p>
@@ -30,7 +34,8 @@ fieldset{padding:0;margin:0;border:0}p{overflow-wrap:anywhere}a{color:#18594e}#e
 <div id="admin" hidden><p id="stats"></p><button id="registration"></button></div><div id="access" hidden><label id="linkLabel">Campaign link</label><input id="url" readonly aria-labelledby="linkLabel">
 <div class="row"><a target="_blank" rel="noreferrer" id="open">Open campaign desk ↗</a><button id="copy">Copy link</button></div><p id="addresses"></p></div>
 </section>
-<footer class="row"><span id="update"></span><button id="check">Check for updates</button><a href="https://github.com/BlackShuck89/Campign-For-North-Africa/actions/workflows/platforms.yml" target="_blank" rel="noreferrer">Downloads ↗</a></footer>
+<footer class="row"><span id="update"></span><button id="check">Check for updates</button><a href="https://github.com/BlackShuck89/Campign-For-North-Africa/actions/workflows/native.yml?query=branch%3Adesktop" target="_blank" rel="noreferrer">Downloads ↗</a></footer>
+<footer id="nativeFooter" hidden><p id="dataDir"></p><p>Closing the host window keeps the app running in the tray when available. Quit ends hosted sessions.</p><button id="quit">Quit Campaign Desk</button></footer>
 </main>
 <script>
 const $=id=>document.getElementById(id)
@@ -47,20 +52,29 @@ function hint(){
   }[mode]
 }
 $('mode').onchange=hint
-async function control(action){
+async function control(action,playerURL){
   if(busy&&action==='state')return
-  if(busy){setTimeout(()=>control(action),150);return}
+  if(busy){setTimeout(()=>control(action,playerURL),150);return}
   busy=true
   if(action!=='state')$('error').textContent=''
   try{
     const r=await fetch('/control',{method:'POST',headers:{'X-Launch':token,'Content-Type':'application/json'},body:JSON.stringify({
-      action,enabled:$('registration').dataset.enable==='1',mode:$('mode').value,port:$('port').valueAsNumber,auto:$('auto').checked,domain:$('domain').value
+      action,link:playerURL,enabled:$('registration').dataset.enable==='1',mode:$('mode').value,port:$('port').valueAsNumber,auto:$('auto').checked,domain:$('domain').value
     })})
     if(!r.ok)throw Error('Open the complete host panel link printed in the console.')
     const data=await r.json()
     if(data.error)throw Error(data.error)
     if(!init||action==='save'||action==='start'){
       init=true
+      if(data.native){
+        $('native').hidden=false
+        $('nativeFooter').hidden=false
+        $('dataDir').textContent='Data folder · '+data.home
+        $('open').textContent='Play in a new window'
+        $('open').onclick=e=>{e.preventDefault();control('play',$('open').href)}
+        $('joinGame').onclick=()=>control('play',$('playerLink').value.trim())
+        $('quit').onclick=()=>{if($('access').hidden||confirm('Stop hosting and quit?'))control('quit')}
+      }
       bundled=data.bundled
       $('mode').value=data.config.mode
       $('port').value=data.config.port

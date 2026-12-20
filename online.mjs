@@ -1,11 +1,11 @@
 import {existsSync} from 'node:fs'
-import {resolve} from 'node:path'
+import {fileURLToPath} from 'node:url'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
 
 export function openTunnel(key,onReady,port=8787){
-  const bundled=resolve('runtime',process.platform==='win32'?'cloudflared.exe':'cloudflared')
-  const child=spawn(existsSync(bundled)?bundled:'cloudflared',['tunnel','--url','http://127.0.0.1:'+port],{stdio:['ignore','pipe','pipe']})
+  const bundled=fileURLToPath(new URL(process.platform==='win32'?'runtime/cloudflared.exe':'runtime/cloudflared',import.meta.url))
+  const child=spawn(existsSync(bundled)?bundled:'cloudflared',['tunnel','--url','http://127.0.0.1:'+port],{stdio:['ignore','pipe','pipe'],windowsHide:true})
   let ready=false
   const timeout=setTimeout(()=>{
     console.error('No tunnel URL after 60 seconds. Check cloudflared and network connectivity.')

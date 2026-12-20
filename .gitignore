@@ -7,3 +7,6 @@ __pycache__/
 data/
 launcher-settings.json
 dist/
+desktop/engine.tar.gz
+desktop/target/
+desktop/icons/

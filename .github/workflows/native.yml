@@ -1,0 +1,70 @@
+name: Native desktop and headless
+on:
+  push:
+    branches: [desktop]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_BUILD_JOBS: '3'
+      APPIMAGE_EXTRACT_AND_RUN: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          cache-on-failure: true
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev libxdo-dev xvfb
+      - run: python -m pip install pillow
+      - run: python package.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: python desktop/build.py
+      - run: npm install --no-save @tauri-apps/cli@2
+      - name: Build standalone server
+        working-directory: desktop
+        run: cargo build --release --bin desk-server
+      - name: Build Windows executable
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: npx tauri build --no-bundle
+      - name: Build macOS app
+        if: runner.os == 'macOS'
+        working-directory: desktop
+        run: npx tauri build --bundles app
+      - name: Build Linux AppImage
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: npx tauri build --bundles appimage
+      - run: python desktop/check.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CampaignDesk-Desktop-${{ runner.os }}-${{ runner.arch }}
+          path: out/*-Desktop.*
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CampaignDesk-Server-${{ runner.os }}-${{ runner.arch }}
+          path: out/*-Server.*
+          compression-level: 0
+          if-no-files-found: error
